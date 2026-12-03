@@ -88,3 +88,20 @@ job is not a pass. No arbitrary threshold relaxation.
 
 All output folders must be new/empty. The public Codabench deployment
 and formal competition budgets are not established by this prototype.
+
+## V0.6.2 measured results and CI repair
+
+Run 47097261349 passed 25 codec pairs, five short channel pairs, endpoint
+isolation and all four Unix negative tests. The 100k paired run completed
+2,002,080 FEs with exact results: stdio 112.107 s, Unix 40.648 s (2.758x,
+49,254 FE/s). The larger stages were skipped because the budget-gate
+script contained an unterminated string literal, not because of a
+performance shortfall. The multilingual run 47097261397 passed its
+23 positive runs and numerical/accounting checks, but its final container
+absence assertion failed. The hotfix repairs the gate, adds syntax and
+budget regression tests and verifies removal of exact owned containers
+with bounded retries after reaping their CLI processes. It does not weaken
+any gate or change the evaluator. Re-run hosted acceptance before marking
+the release complete. Based on the measured 100k report, the 1m projection
+is 406.06 s (609.09 s with safety factor), below the 1800 s gate; the
+1m and 3m experiments themselves have not been completed.

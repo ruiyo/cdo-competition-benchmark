@@ -290,20 +290,46 @@ async def private_endpoint(root,node):
     sock.chmod(0o666)
     return path,server,connected
 
+def remove_named_containers(names, attempts=12, pause=.25, run=subprocess.run, sleep=time.sleep):
+    """Wait for exact owned container names to disappear, including --rm races."""
+    wanted=set(names)
+    if not wanted:
+        return
+    empty_polls=0
+    last_error=''
+    remaining=set(wanted)
+    for _ in range(attempts):
+        try:
+            listed=run(['docker','ps','-a','--format','{{.Names}}'],
+                       capture_output=True,text=True,timeout=10,check=True)
+            remaining=wanted.intersection(listed.stdout.splitlines())
+            if remaining:
+                empty_polls=0
+                run(['docker','rm','-f',*sorted(remaining)],capture_output=True,
+                    text=True,timeout=30,check=False)
+            else:
+                empty_polls+=1
+                if empty_polls>=2:
+                    return
+        except (OSError,subprocess.SubprocessError) as exc:
+            empty_polls=0
+            last_error=str(exc)
+        sleep(pause)
+    raise RuntimeError(f'Docker cleanup not confirmed for {sorted(wanted)}; '
+                       f'last remaining={sorted(remaining)}; {last_error}')
+
 async def clean(procs,names,backend):
     for proc in procs:
         if proc.returncode is None:
             try: os.killpg(proc.pid,signal.SIGKILL)
             except ProcessLookupError: pass
-    if backend=='docker' and names:
-        # Docker CLI cancellation alone is not sufficient to kill containers.
-        def remove():
-            subprocess.run(['docker','rm','-f',*names],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,check=False)
-        try: await asyncio.to_thread(remove)
-        except (OSError,subprocess.TimeoutExpired): pass
+    # Reap the Docker clients before checking daemon-side container state.
     if procs:
         try: await asyncio.wait_for(asyncio.gather(*(p.wait() for p in procs),return_exceptions=True),timeout=10)
         except asyncio.TimeoutError: pass
+    if backend=='docker' and names:
+        # Auto-removal can be asynchronous. Never silently accept residual containers.
+        await asyncio.to_thread(remove_named_containers,names)
 
 async def sample_host_memory(session):
     # Host-wide MemAvailable, not per-container RSS or a guarantee of cgroup headroom.

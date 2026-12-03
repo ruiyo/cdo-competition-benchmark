@@ -19,7 +19,7 @@ def main():
     expected=((a.budget+171)//172)*172
     assert summary['status']=='pass' and summary['backend']=='docker' and summary['transport']=='binary'
     assert summary['channel']==prof['channel']==a.require_channel
-    assert record['status']=='pass and record['fes_per_node']==[expected]*20
+    assert record['status']=='pass' and record['fes_per_node']==[expected]*20
     assert prof['status']=='pass' and prof['transport']=='binary' and prof['budget']==a.budget
     assert prof['fes_total']==20*expected and prof['wall_seconds']>0
     throughput=prof['fes_total']/prof['wall_seconds']
