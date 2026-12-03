@@ -49,7 +49,7 @@ def read_json(path,limit=MAX_RECEIPT):
     return decode(data)
 
 def write_json(path,obj):
-    path.write_bytes(canonical(obj)+b'\n')
+    with path.open('xb') as f: f.write(canonical(obj)+b'\n')
 
 def read_archive(path):
     require(path.is_file() and not path.is_symlink(),'Missing regular submission.zip')
@@ -66,12 +66,15 @@ def safe_extract(data,target):
     with zipfile.ZipFile(io.BytesIO(data),'r') as z:
         entries=z.infolist()
         require(0<len(entries)<=MAX_FILES,'Archive entry limit')
-        seen={};total=0;files=[]
+        seen={};spellings={};total=0;files=[]
         for info in entries:
             name=info.orig_filename
             require(name==info.filename and len(name)<=512 and not info.flag_bits&1,'Invalid archive filename or encrypted entry')
             parts=name.rstrip('/').split('/')
             require(1<=len(parts)<=12 and all(COMPONENT.fullmatch(p) for p in parts),'Unsafe archive path')
+            for i in range(1,len(parts)+1):
+                spelling='/'.join(parts[:i]);folded=spelling.casefold()
+                require(spellings.setdefault(folded,spelling)==spelling,'Case-colliding path component')
             key='/'.join(parts).casefold()
             require(key not in seen,'Duplicate or case-colliding archive path')
             is_dir=info.is_dir()
@@ -79,6 +82,7 @@ def safe_extract(data,target):
             require(stat.S_IFMT(mode) in (0,stat.S_IFDIR if is_dir else stat.S_IFREG),'Symlink or special file rejected')
             require(info.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED),'Unsupported ZIP compression')
             seen[key]=is_dir
+            require(not is_dir or info.file_size==0,'Directory entry contains data')
             total+=info.file_size
             require(total<=MAX_ZIP,'Expanded archive exceeds limit')
             if not is_dir: files.append((info,parts))

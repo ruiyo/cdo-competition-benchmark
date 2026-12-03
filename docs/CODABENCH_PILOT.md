@@ -118,3 +118,21 @@ ephemeral-public-key bundle are intended for the pilot artifact.
 Actual Codabench import, hosted Worker compatibility, image publishing,
 queue provisioning, production cancellation, adversarial isolation,
 multi-case formal ranking and hidden cases remain separate gates.
+
+## V0.7.1 multi-case private pilot
+
+V0.7 passed real hosted CI on 2026-12-03 ([run 47113974039](https://github.com/ruiyo/cdo-competition-benchmark/actions/runs/47113974039)): Python and C++ produced identical fitness (42182327.86597066), disagreement (16.65), mean communication cost (64), and total FEs (800). Unsafe archive, altered signature receipt, and missing bridge tests passed. This was a platform-layout simulation, not official Codabench import or deployment.
+
+V0.7.1 adds a versioned multi-run receipt. The organizer-selected profile fixes F1, F9, F17 and F25; seeds 2026 and 2027; 38-FE threshold/node; budget stopping; 90-second per-run limit. The same submission is evaluated in all eight case/seed runs. The receipt binds the exact policy, source ZIP digest, algorithm identity, and all per-run metrics and counters. Duplicate, missing, reordered or failed runs invalidate the entire submission. Only complete signed receipts are scored. The scorer independently recomputes per-case arithmetic means of fitness, disagreement and mean logical communication cost across the two seeds, and sums total FEs across seeds. There is no cross-case fitness aggregate, normalization, consensus threshold, or final leaderboard weighting. The sixteen columns are diagnostic and hidden. The previous single-case receipt and bundle remain supported.
+
+Generate the multi-case pilot bundle using the deployment-specific public key:
+    python3 codabench/build_bundle.py --profile multi --output work/codabench-multi --public-key "$HOME/.cdo-pilot/public.pem"
+
+The trusted bridge must use the matching plan:
+    python3 codabench/bridge.py --socket "$HOME/.cdo-pilot/endpoint/evaluate.sock" --key "$HOME/.cdo-pilot/key.pem" --plan test_plans/codabench_multi_pilot.json
+
+The filename is CDO_Codabench_Multi_Pilot_v071.zip. The multi-case phase allows 1200 seconds for platform execution; the ingestion socket timeout is 1020 seconds (eight per-run limits plus 300 seconds for compile/startup/cleanup). These are pilot limits, not formal competition allocations or guarantees. CI uses temporary keys and the same local adapter image. Do not import an ephemeral-key CI bundle as a production deployment.
+
+The matrix workflow retains the single-case test and runs the multi-case profile with Python, C++, MASOIE and CCSA-DES. It checks exact cross-language conformance, every case/seed and FE count, per-case metrics, archive validation (including case-colliding path components), receipt tampering, missing evaluator, and a submission deliberately failing a later case after succeeding on F1. The two baseline adapters are ordinary ZIP submissions; their different complete-iteration FE overshoots are expected. These short runs are integration tests, not scientific performance comparisons.
+
+The real Codabench queue, trusted endpoint provisioning, registry image, production job identity/replay prevention, cancellation supervision, adversarial isolation review, formal multi-case scoring policy and hidden instances remain deployment gates. No public launch is performed.

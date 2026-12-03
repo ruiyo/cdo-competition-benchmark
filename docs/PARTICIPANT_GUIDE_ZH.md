@@ -1,6 +1,6 @@
 # CDO 参赛者技术手册（中文快速入门）
 
-版本：V0.7 预览开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
+版本：V0.7.1 预览开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
 [Participant Technical Guide](PARTICIPANT_GUIDE.md)。
 
 ## 参赛任务
@@ -123,3 +123,7 @@ V0.6.1 已完成 F1 的10万 FE 阈值实验（实际100,104次/节点），V0.6
     python3 codabench/package_submission.py examples/rpc_numpy_search my_algorithm.zip
 
 起始包内也提供打包工具与 Python/C++ 示例。待组织者批准 Worker 后，进入私有竞赛的 My Submissions 上传外层 ZIP，注册和执行均需人工批准。预览测试仅为 F1、20节点、38 FE/节点，诊断指标不构成正式排名。平台侧只转发源码包并校验签名，实际代码在原有隔离节点容器执行。当前尚未在真实 Codabench 官方 Worker 上完成验收，未公开发布竞赛。详细见 [部署及提交指南](CODABENCH_PILOT.md)。
+
+## V0.7.1 多问题、多随机种子私有测试
+
+参赛者仍只提交同一个 ZIP，无须修改 SDK 和算法清单。组织者将独立执行 F1、F9、F17、F25 四个问题，每个问题使用2026、2027两个随机种子，38 FE/节点软阈值，共8组运行。8组均成功才产生有效评分；任意一组失败、缺失、重复或计数不合法，整份提交无有效成绩。各问题分别统计两次运行的平均 Fitness、共识误差、节点平均通信成本及 FE 总和，暂不将不同问题的 Fitness 直接汇总，不设置正式排名权重。V0.7 已通过 GitHub Runner 上的平台目录模拟测试，真实 Codabench Worker 权限及部署尚待核实。参见 [部署及提交指南](CODABENCH_PILOT.md)。

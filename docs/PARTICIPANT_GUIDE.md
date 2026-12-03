@@ -1,6 +1,6 @@
 # CDO competition — Participant Technical Guide
 
-**Development release 0.7-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
+**Development release 0.7.1-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
 
 This guide is the participant-facing technical contract. It explains how to
 implement, package and locally test an algorithm without editing the organizer's
@@ -356,3 +356,7 @@ The organizer may use `--transport binary --channel unix` with Docker. The SDK m
 The SDK and manifest remain unchanged. Package the submission directory as an inner ZIP with submission.json at its root, and wrap it in an outer ZIP containing only submission.zip. The V0.7 starting kit includes sample Python/C++ archives and a packaging utility. The organizer's small pilot uses F1, 20 nodes, seed 2026 and 38 FE/node in budget mode; this is not the formal ranking. A private platform upload is approved manually. The platform's ingestion program never executes participant code directly; only the authorized isolated evaluator does. Invalid packages, missing evaluator access or unsuccessful runs have no valid score. See [Codabench pilot guide](CODABENCH_PILOT.md) for deployment and packaging. The standard hosted worker is not yet verified.
 
 Engineering history: V0.6.2 passed the full 3,000,000-FE threshold on F1/CCSA-DES (20 nodes, 3,000,024 actual FEs/node, 2048.14 s; Actions run 47101758984). Larger graphs and MASOIE full-budget tests remain separate requirements.
+
+## 14. Multi-case private pilot (V0.7.1)
+
+The new profile evaluates the same ZIP on F1, F9, F17 and F25 with seeds 2026 and 2027, 38-FE threshold/node, budget mode. Each run is independent and uses the same public SDK. All eight runs must succeed; any failed or missing run invalidates the submission. The organizer returns signed per-run metrics and counters; the scorer verifies them and reports each case's mean fitness, disagreement and mean communication cost over seeds, plus the sum of FEs over seeds. No overall fitness aggregate or official ranking exists in this pilot. The original single-case bundle remains supported. V0.7 passed GitHub-hosted integration (run 47113974039), but actual Codabench Worker deployment remains unverified. See [pilot guide](CODABENCH_PILOT.md).

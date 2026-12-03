@@ -17,17 +17,15 @@ from competition import load_plan
 import rpc_competition as runner
 from contract import MAX_ZIP,MAX_RECEIPT,SCHEMA,canonical,digest,read_json,require,receive,send,safe_extract,signature
 
+from multi_policy import make_policy,make_receipt
+
 class Evaluation:
     def __init__(self,args):
         self.args=args
         ds=Legacy2025Dataset(args.work/'patched/Benchmarks')
         plan=load_plan(args.plan,ds)
         self.plan=plan
-        require(len(plan['cases'])==len(plan['seeds'])==1,'Pilot requires one case and seed')
-        # Keep runtime and all evaluation parameters under organizer control.
-        self.policy={**plan,'nodes':ds.case_info(plan['cases'][0])['nodes'],
-                     'backend':'docker','transport':'binary','channel':'unix'}
-        require(self.policy['timeout_seconds']<=300,'Pilot timeout exceeds limit')
+        self.policy=make_policy(plan,{c:ds.case_info(c)['nodes'] for c in plan['cases']})
         require(args.key.is_file() and not args.key.is_symlink(),'Missing private signing key')
         require(args.key.stat().st_mode&0o077==0,'Private key must not be group/world accessible')
         # Reject unavailable runtime before listening.
@@ -50,16 +48,7 @@ class Evaluation:
             require(runner.test(args)==0,'Isolated run failed')
             s=read_json(out/'summary.json')
             rows=read_json(out/'runs.json')
-            require(s['status']=='pass' and s['backend']=='docker' and s['transport']=='binary' and s['channel']=='unix' and len(rows)==1,'Missing trusted evaluation')
-            r=rows[0]
-            require(r['status']=='pass' and r['case']==self.policy['cases'][0] and r['seed']==self.policy['seeds'][0],'Wrong result')
-            receipt={'schema':SCHEMA,'status':'pass','policy_sha256':digest(canonical(self.policy)),
-                     'submission_sha256':digest(data),'algorithm_id':manifest['algorithm_id'],'language':manifest['language'],
-                     'dataset':r['dataset'],'case':r['case'],'seed':r['seed'],
-                     'fes_per_node':r['fes_per_node'],'communication_events_total':r['communication_events_total'],
-                     'communicated_population_total':r['communicated_population_total'],
-                     'metrics':{'fitness':r['metrics']['fitness'],'disagreement':r['metrics']['disagreement'],
-                                'communication_cost_mean':r['communication_cost_mean'],'fes_total':r['fes_total']}}
+            receipt=make_receipt(data,manifest,s,rows,self.policy)
             return {'receipt':receipt,'signature':signature(receipt,self.args.key)}
 
 class Handler(socketserver.BaseRequestHandler):

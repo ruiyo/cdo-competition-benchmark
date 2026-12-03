@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — private Codabench pilot v0.7
+# CDO Competition Benchmark — multi-case private Codabench pilot v0.7.1
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -89,14 +89,25 @@ diagnostic leaderboard. See [Codabench pilot guide](docs/CODABENCH_PILOT.md).
 An approved Worker bridge and registry image are required; no default
 hosted queue or public platform deployment has been verified.
 
+## V0.7.1 multi-case private integration
+
+V0.7's hosted platform-layout integration passed in Actions run 47113974039.
+V0.7.1 adds F1/F9/F17/F25 with two fixed seeds, complete signed
+multi-run receipts, per-case diagnostic summaries and backward-compatible
+single-case operation. The hosted matrix tests both SDK languages and both
+baseline adapters through the same platform route. No cross-case fitness
+ranking or official hidden dataset has been selected.
+
+See [pilot deployment and submission guide](docs/CODABENCH_PILOT.md).
+The actual Codabench deployment still requires an approved Worker endpoint
+and image. The original evaluator and participant SDK are unchanged.
+
 ## Remaining stages
 
-1. Verify the private pilot in hosted CI using platform-shaped containers.
-2. Obtain Codabench administrator approval and test actual private import
-   and execution on an approved worker; do not publish before acceptance.
-3. Evaluate formal budgets for both baselines and larger node counts.
-4. Finalize consensus/ranking rules, resource limits, and security review.
-5. Design new hidden benchmark instances and publish the competition.
+1. Validate V0.7.1 single/multi-profile hosted integration.
+2. Obtain approved Codabench Worker and test private import and execution.
+3. Calibrate both baselines at representative formal budgets and graph sizes.
+4. Finalize consensus/ranking policy, resource limits and adversarial review.
+5. Design hidden benchmark instances and publish only after acceptance.
 
 The original objective, FE and communication scoring rules are unchanged.
-The Docker prototype is not a certified adversarial sandbox.
