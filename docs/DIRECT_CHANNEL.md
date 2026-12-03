@@ -105,3 +105,15 @@ any gate or change the evaluator. Re-run hosted acceptance before marking
 the release complete. Based on the measured 100k report, the 1m projection
 is 406.06 s (609.09 s with safety factor), below the 1800 s gate; the
 1m and 3m experiments themselves have not been completed.
+
+## Fixed release acceptance (2026-12-03)
+
+Actions run 47101758984 at b183157ff69f8b41d70dbbca7871d3d7254e9a8e passed all four jobs and all five triggered workflows. F1/CCSA-DES, 20 nodes, seed 2026:
+
+| Requested FEs/node | Actual FEs/node | Wall seconds | Aggregate FE/s | Fitness | Disagreement |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 100,000 | 100,104 | 50.266 | 39,829.67 | 45,418,119.3626 | 2.129485e-8 |
+| 1,000,000 | 1,000,008 | 494.060 | 40,481.25 | 41,344,771.7114 | 8.493737e-10 |
+| 3,000,000 | 3,000,024 | 2048.139 | 29,295.12 | 4,659.411704 | 7.213883e-11 |
+
+All three stages are actual independent runs, not checkpoints or a convergence trajectory. Full-budget feasibility is demonstrated only for this case and baseline. Artifacts 15716871346, 15718870417, 15720594891 record the actual reports. V0.7 can begin private platform integration, while other full-budget runs and adversarial review remain outstanding.

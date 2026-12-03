@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — direct-channel preview v0.6.2
+# CDO Competition Benchmark — private Codabench pilot v0.7
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -76,16 +76,27 @@ The new channel is not yet accepted until the new workflow passes.
 See [channel validation and measured history](docs/DIRECT_CHANNEL.md).
 The earlier stdio/JSONL paths remain compatibility defaults.
 
+## V0.6.2 engineering acceptance and V0.7 pilot
+
+The fixed V0.6.2 workflows passed in Actions run 47101758984: the
+20-node F1 CCSA-DES test completed 3,000,024 FEs/node in 2048.14 seconds.
+This is one case and one research baseline, not complete competition
+feasibility. V0.7 adds a Codabench V2 bundle generator, nested-ZIP
+submission validator, organizer-controlled Unix evaluation bridge,
+signed score receipt and separate ingestion/scoring programs. The
+pilot uses a small original F1 test, manual approval and a hidden
+diagnostic leaderboard. See [Codabench pilot guide](docs/CODABENCH_PILOT.md).
+An approved Worker bridge and registry image are required; no default
+hosted queue or public platform deployment has been verified.
+
 ## Remaining stages
 
-1. Validate V0.6.2 isolation, exact scores and counters, all previous
-   regressions, and actual channel throughput.
-2. Repeat 100,000 FEs/node under both binary channels on the same runner.
-   Advance to 1,000,000 and 3,000,000 only under the unchanged measured gates.
-3. If needed, further optimize the measured bottleneck and evaluate long
-   runs of both baseline adapters and larger graphs.
-4. Private Codabench integration, official worker limits and security review.
-5. Final scoring, hidden problem design and competition release.
+1. Verify the private pilot in hosted CI using platform-shaped containers.
+2. Obtain Codabench administrator approval and test actual private import
+   and execution on an approved worker; do not publish before acceptance.
+3. Evaluate formal budgets for both baselines and larger node counts.
+4. Finalize consensus/ranking rules, resource limits, and security review.
+5. Design new hidden benchmark instances and publish the competition.
 
-The Docker prototype is not a certified adversarial sandbox. The original
-benchmark remains unchanged apart from the previously documented F11 correction.
+The original objective, FE and communication scoring rules are unchanged.
+The Docker prototype is not a certified adversarial sandbox.

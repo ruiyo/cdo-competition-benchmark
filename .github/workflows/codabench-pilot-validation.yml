@@ -1,0 +1,163 @@
+name: CDO Codabench private pilot validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'codabench/**'
+      - 'docker/codabench-adapter.Dockerfile'
+      - 'tools/rpc_competition.py'
+      - 'tools/agent_protocol.py'
+      - 'tools/standard_*.py'
+      - 'sdk/**'
+      - 'tests/codabench_contract_test.py'
+      - 'test_plans/codabench_pilot.json'
+      - '.github/workflows/codabench-pilot-validation.yml'
+permissions:
+  contents: read
+jobs:
+  pilot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      NUMEXPR_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify package and receipt contracts
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-numpy openssl
+          python3 -m compileall -q codabench tests tools sdk/python
+          python3 tests/codabench_contract_test.py
+          python3 tools/prepare.py
+          python3 tools/audit.py
+      - name: Build trusted runtime images
+        shell: bash
+        run: |
+          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
+          docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.2 .
+          docker build -f docker/codabench-adapter.Dockerfile -t cdo-codabench-adapter:0.7 .
+      - name: Generate pilot bundle and run isolated platform-shaped end-to-end tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$PWD/work/codabench-pilot"
+          mkdir -p "$out"
+          private="$(mktemp -d /tmp/cdo-pilot.XXXXXXXX)"
+          bridge_pid=''
+          cleanup() {
+            if [ -n "$bridge_pid" ]; then kill "$bridge_pid" 2>/dev/null || true; wait "$bridge_pid" 2>/dev/null || true; fi
+            rm -rf "$private"
+          }
+          trap cleanup EXIT
+          openssl genpkey -algorithm Ed25519 -out "$private/key.pem"
+          chmod 600 "$private/key.pem"
+          openssl pkey -in "$private/key.pem" -pubout -out "$private/public.pem"
+          python3 codabench/build_bundle.py --output "$out/bundle" --public-key "$private/public.pem"
+          mkdir "$private/bundle" "$private/endpoint"
+          python3 -m zipfile -e "$out/bundle/CDO_Codabench_Private_Pilot_v07.zip" "$private/bundle"
+          python3 -m zipfile -e "$private/bundle/ingestion.zip" "$private/ingestion"
+          python3 -m zipfile -e "$private/bundle/scoring.zip" "$private/scoring"
+          python3 -u codabench/bridge.py --socket "$private/endpoint/evaluate.sock" --key "$private/key.pem" > "$out/bridge.log" 2>&1 &
+          bridge_pid=$!
+          for i in $(seq 1 100); do
+            if grep -q BRIDGE_READY "$out/bridge.log"; then break; fi
+            kill -0 "$bridge_pid"
+            sleep .2
+          done
+          grep -q BRIDGE_READY "$out/bridge.log"
+          common=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges
+            --user "$(id -u):$(id -g)" --memory 256m --pids-limit 32
+            --tmpfs /tmp:rw,noexec,nosuid,nodev,size=32m,mode=1777)
+          ingest() {
+            docker run "${common[@]}" \
+              --mount "type=bind,src=$private/ingestion,dst=/app/program,readonly" \
+              --mount "type=bind,src=$1,dst=/app/ingested_program,readonly" \
+              --mount "type=bind,src=$2,dst=/app/output" \
+              --mount "type=bind,src=$private/endpoint,dst=/run/cdo-pilot,readonly" \
+              cdo-codabench-adapter:0.7 python3 /app/program/ingestion.py
+          }
+          score() {
+            docker run "${common[@]}" \
+              --mount "type=bind,src=$private/scoring,dst=/app/program,readonly" \
+              --mount "type=bind,src=$1,dst=/app/input/res,readonly" \
+              --mount "type=bind,src=$2,dst=/app/output" \
+              cdo-codabench-adapter:0.7 python3 /app/program/scoring.py
+          }
+          for lang in numpy cpp; do
+            root="$out/$lang"; mkdir -p "$root/ingested" "$root/prediction" "$root/score"
+            python3 -m zipfile -e "$out/bundle/rpc_${lang}_search.zip" "$root/ingested"
+            ingest "$root/ingested" "$root/prediction"
+            score "$root/prediction" "$root/score"
+          done
+          # Invalid nested archive is rejected inside the trusted bridge, before any algorithm starts.
+          mkdir -p "$out/invalid/ingested" "$out/invalid/prediction"
+          python3 - <<'PY'
+          import zipfile
+          from pathlib import Path
+          p=Path('work/codabench-pilot/invalid/ingested/submission.zip')
+          with zipfile.ZipFile(p,'w') as z:
+              z.writestr('submission.json','{}')
+              z.writestr('../escape.py','raise RuntimeError("unsafe")')
+          PY
+          if ingest "$out/invalid/ingested" "$out/invalid/prediction"; then echo 'Unsafe archive accepted'; exit 1; fi
+          test ! -e "$out/invalid/prediction/evaluation.json"
+          # A real signed evaluation is modified, and must fail at scoring.
+          mkdir -p "$out/tampered/prediction" "$out/tampered/score"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('work/codabench-pilot')
+          r=json.loads((p/'numpy/prediction/evaluation.json').read_text())
+          r['receipt']['metrics']['fitness']+=1
+          (p/'tampered/prediction/evaluation.json').write_text(json.dumps(r))
+          PY
+          if score "$out/tampered/prediction" "$out/tampered/score"; then echo 'Tampered score accepted'; exit 1; fi
+          test ! -e "$out/tampered/score/scores.json"
+          # Missing Worker bridge must fail closed without score or prediction.
+          mkdir -p "$out/no_bridge/prediction"
+          if docker run "${common[@]}" \
+              --mount "type=bind,src=$private/ingestion,dst=/app/program,readonly" \
+              --mount "type=bind,src=$out/numpy/ingested,dst=/app/ingested_program,readonly" \
+              --mount "type=bind,src=$out/no_bridge/prediction,dst=/app/output" \
+              cdo-codabench-adapter:0.7 python3 /app/program/ingestion.py; then
+            echo 'Missing Worker bridge unexpectedly accepted'; exit 1
+          fi
+          test ! -e "$out/no_bridge/prediction/evaluation.json"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('work/codabench-pilot')
+          def read(p):return json.loads((root/p).read_text())
+          py=read('numpy/score/scores.json');cpp=read('cpp/score/scores.json')
+          assert py==cpp,(py,cpp)
+          assert py['fes_total']==800
+          for lang in ('numpy','cpp'):
+              r=read(lang+'/prediction/evaluation.json')['receipt']
+              assert r['fes_per_node']==[40]*20 and r['metrics']==py
+          report={'status':'pass','python_cpp_exact_scores':True,'actual_fes_per_node':40,
+                  'scores':py,'invalid_archive_rejected':True,'tampered_receipt_rejected':True,
+                  'missing_bridge_failed_closed':True,'isolated_backend':'docker/binary/unix',
+                  'official_codabench_import_tested':False,'hosted_worker_approved':False,
+                  'public_security_certified':False,'bundle_key':'ephemeral CI key; regenerate for deployment'}
+          (root/'acceptance.json').write_text(json.dumps(report,indent=2)+'\n')
+          print('CODABENCH_PILOT_PASS',json.dumps(report))
+          PY
+          test -z "$(docker ps -aq --filter name=cdo-)"
+      - name: Clean prototype containers on this dedicated Runner
+        if: always()
+        shell: bash
+        run: docker ps -aq --filter name=cdo- | xargs -r docker rm -f || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cdo-codabench-private-pilot-v07
+          path: work/codabench-pilot/
+          if-no-files-found: warn
+          retention-days: 14

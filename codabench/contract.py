@@ -1,0 +1,160 @@
+"""Shared private-pilot archive, framing and receipt contract (stdlib only)."""
+from __future__ import annotations
+import base64
+import hashlib
+import json
+import math
+import re
+import stat
+import struct
+import subprocess
+import tempfile
+import zipfile
+from pathlib import Path
+
+MAX_ZIP=32*1024*1024
+MAX_FILES=2048
+MAX_RECEIPT=64*1024
+MAX_MANIFEST=65536
+HEADER=struct.Struct('!I')
+SCHEMA='cdo.codabench.receipt.v1'
+METRICS=('fitness','disagreement','communication_cost_mean','fes_total')
+COMPONENT=re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z')
+
+def require(ok,msg):
+    if not ok: raise ValueError(msg)
+
+def canonical(obj):
+    return json.dumps(obj,sort_keys=True,separators=(',',':'),ensure_ascii=True,allow_nan=False).encode()
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+def unique(pairs):
+    result={}
+    for k,v in pairs:
+        require(k not in result,'Duplicate JSON key')
+        result[k]=v
+    return result
+
+def invalid_constant(x): raise ValueError('Invalid JSON constant')
+
+def decode(data):
+    return json.loads(data,object_pairs_hook=unique,parse_constant=invalid_constant)
+
+def read_json(path,limit=MAX_RECEIPT):
+    require(path.is_file() and not path.is_symlink(),'Expected regular JSON file')
+    with path.open('rb') as f: data=f.read(limit+1)
+    require(len(data)<=limit,'JSON file too large')
+    return decode(data)
+
+def write_json(path,obj):
+    path.write_bytes(canonical(obj)+b'\n')
+
+def read_archive(path):
+    require(path.is_file() and not path.is_symlink(),'Missing regular submission.zip')
+    with path.open('rb') as f: data=f.read(MAX_ZIP+1)
+    require(0<len(data)<=MAX_ZIP,'Archive size exceeds limit')
+    return data
+
+def safe_extract(data,target):
+    """Bound both compressed and expanded bytes; validate before copying."""
+    import io
+    require(0<len(data)<=MAX_ZIP,'Archive size exceeds limit')
+    target=Path(target)
+    require(not target.exists(),'Extraction directory must be new')
+    with zipfile.ZipFile(io.BytesIO(data),'r') as z:
+        entries=z.infolist()
+        require(0<len(entries)<=MAX_FILES,'Archive entry limit')
+        seen={};total=0;files=[]
+        for info in entries:
+            name=info.orig_filename
+            require(name==info.filename and len(name)<=512 and not info.flag_bits&1,'Invalid archive filename or encrypted entry')
+            parts=name.rstrip('/').split('/')
+            require(1<=len(parts)<=12 and all(COMPONENT.fullmatch(p) for p in parts),'Unsafe archive path')
+            key='/'.join(parts).casefold()
+            require(key not in seen,'Duplicate or case-colliding archive path')
+            is_dir=info.is_dir()
+            mode=info.external_attr>>16
+            require(stat.S_IFMT(mode) in (0,stat.S_IFDIR if is_dir else stat.S_IFREG),'Symlink or special file rejected')
+            require(info.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED),'Unsupported ZIP compression')
+            seen[key]=is_dir
+            total+=info.file_size
+            require(total<=MAX_ZIP,'Expanded archive exceeds limit')
+            if not is_dir: files.append((info,parts))
+        require(seen.get('submission.json') is False,'Missing root submission.json')
+        for key in seen:
+            parts=key.split('/')
+            require(all(seen.get('/'.join(parts[:i])) is not False for i in range(1,len(parts))),'File/directory collision')
+        target.mkdir(mode=0o700)
+        written=0
+        for info,parts in files:
+            dst=target.joinpath(*parts)
+            dst.parent.mkdir(parents=True,exist_ok=True)
+            size=0
+            with z.open(info) as src,dst.open('xb') as out:
+                while True:
+                    chunk=src.read(65536)
+                    if not chunk: break
+                    size+=len(chunk);written+=len(chunk)
+                    require(size<=info.file_size and written<=MAX_ZIP,'Expanded archive exceeds limit')
+                    out.write(chunk)
+            require(size==info.file_size,'Archive length mismatch')
+        manifest=read_json(target/'submission.json',MAX_MANIFEST)
+        require(isinstance(manifest,dict),'Invalid submission manifest')
+        # The existing standard runner checks exact language-specific fields.
+        return manifest
+
+def recv_exact(sock,n):
+    chunks=bytearray()
+    while len(chunks)<n:
+        data=sock.recv(min(65536,n-len(chunks)))
+        require(bool(data),'Incomplete bridge message')
+        chunks.extend(data)
+    return bytes(chunks)
+
+def receive(sock,limit):
+    n=HEADER.unpack(recv_exact(sock,HEADER.size))[0]
+    require(0<n<=limit,'Bridge frame exceeds limit')
+    return recv_exact(sock,n)
+
+def send(sock,data,limit):
+    require(0<len(data)<=limit,'Bridge frame exceeds limit')
+    sock.sendall(HEADER.pack(len(data)))
+    sock.sendall(data)
+
+def signature(receipt,key,verify=None):
+    """Ed25519 using organizer-installed OpenSSL, no private key in bundle."""
+    with tempfile.TemporaryDirectory(prefix='cdo-sign-') as tmp:
+        p=Path(tmp);(p/'msg').write_bytes(canonical(receipt))
+        cmd=['openssl','pkeyutl','-rawin','-inkey',str(Path(key).resolve()),'-in',str(p/'msg')]
+        if verify is None:
+            subprocess.run(cmd+['-sign','-out',str(p/'sig')],check=True,capture_output=True,timeout=10)
+            return base64.b64encode((p/'sig').read_bytes()).decode('ascii')
+        sig=base64.b64decode(verify,validate=True)
+        require(len(sig)==64,'Invalid signature size')
+        (p/'sig').write_bytes(sig)
+        result=subprocess.run(cmd+['-verify','-pubin','-sigfile',str(p/'sig')],capture_output=True,timeout=10)
+        require(result.returncode==0,'Invalid evaluation signature')
+
+def validate_receipt(envelope,policy,key):
+    require(isinstance(envelope,dict) and set(envelope)=={'receipt','signature'},'Invalid signed envelope')
+    r=envelope['receipt']
+    require(isinstance(r,dict),'Invalid receipt')
+    signature(r,key,envelope['signature'])
+    require(set(r)=={'schema','status','policy_sha256','submission_sha256','algorithm_id','language','dataset','case','seed','fes_per_node','communication_events_total','communicated_population_total','metrics'},'Unexpected receipt fields')
+    require(r['schema']==SCHEMA and r['status']=='pass' and r['policy_sha256']==digest(canonical(policy)),'Receipt policy mismatch')
+    require(isinstance(r['submission_sha256'],str) and re.fullmatch(r'[a-f0-9]{64}',r['submission_sha256']),'Invalid submission digest')
+    require(isinstance(r['algorithm_id'],str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}',r['algorithm_id']) and r['language'] in ('python','cpp'),'Invalid submission identity')
+    require(r['dataset']==policy['dataset'] and r['case']==policy['cases'][0] and r['seed']==policy['seeds'][0],'Receipt task mismatch')
+    f=r['fes_per_node']
+    require(isinstance(f,list) and len(f)==policy['nodes'] and all(type(x) is int and 0<x<2**31 for x in f),'Invalid evaluation counters')
+    if policy['termination']=='budget':
+        require(min(f)>=policy['max_fes_per_node'],'Budget not reached')
+    m=r['metrics']
+    require(isinstance(m,dict) and set(m)==set(METRICS),'Invalid score fields')
+    require(all(type(v) in (int,float) and math.isfinite(v) for v in m.values()),'Invalid score')
+    e,p=r['communication_events_total'],r['communicated_population_total']
+    require(type(e) is int and type(p) is int and e>=0 and p>=0,'Invalid communication counters')
+    require(m['fes_total']==sum(f) and m['disagreement']>=0 and m['communication_cost_mean']==(e+p)/len(f),'Score/counter mismatch')
+    return m

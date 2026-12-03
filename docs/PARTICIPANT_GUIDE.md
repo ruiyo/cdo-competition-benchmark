@@ -1,6 +1,6 @@
 # CDO competition — Participant Technical Guide
 
-**Development release 0.6.2-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
+**Development release 0.7-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
 
 This guide is the participant-facing technical contract. It explains how to
 implement, package and locally test an algorithm without editing the organizer's
@@ -350,3 +350,9 @@ and acceptance are recorded in Actions rather than assumed.
 ## 12. Optional direct channel (V0.6.2 preview)
 
 The organizer may use `--transport binary --channel unix` with Docker. The SDK methods, submission manifests, stdin/stdout logical protocol and scoring stay unchanged. An organizer-controlled launcher connects only the node's private Unix socket and redirects its stdin/stdout before executing the submitted program. This is not permission to connect to other nodes or override the transport. The compatibility default is `--channel stdio`. The direct channel is experimental until its isolation and equivalence tests pass. See [DIRECT_CHANNEL.md](DIRECT_CHANNEL.md).
+
+## 13. Private Codabench pilot (V0.7)
+
+The SDK and manifest remain unchanged. Package the submission directory as an inner ZIP with submission.json at its root, and wrap it in an outer ZIP containing only submission.zip. The V0.7 starting kit includes sample Python/C++ archives and a packaging utility. The organizer's small pilot uses F1, 20 nodes, seed 2026 and 38 FE/node in budget mode; this is not the formal ranking. A private platform upload is approved manually. The platform's ingestion program never executes participant code directly; only the authorized isolated evaluator does. Invalid packages, missing evaluator access or unsuccessful runs have no valid score. See [Codabench pilot guide](CODABENCH_PILOT.md) for deployment and packaging. The standard hosted worker is not yet verified.
+
+Engineering history: V0.6.2 passed the full 3,000,000-FE threshold on F1/CCSA-DES (20 nodes, 3,000,024 actual FEs/node, 2048.14 s; Actions run 47101758984). Larger graphs and MASOIE full-budget tests remain separate requirements.

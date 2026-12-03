@@ -1,6 +1,6 @@
 # CDO 参赛者技术手册（中文快速入门）
 
-版本：V0.6.2 预览开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
+版本：V0.7 预览开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
 [Participant Technical Guide](PARTICIPANT_GUIDE.md)。
 
 ## 参赛任务
@@ -114,4 +114,12 @@ Python/C++ SDK 的方法与提交清单不变，组织者通过 --transport bina
     docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
     python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_long.json --output work/unix-demo --transport binary --channel unix
 
-V0.6.1 已完成 F1 的10万 FE 阈值实验（实际100,104次/节点），100万和300万 FE 仍未完成。V0.6.2 将按不变的吞吐量门槛逐级验证。见 [直连通道技术说明](DIRECT_CHANNEL.md)。
+V0.6.1 已完成 F1 的10万 FE 阈值实验（实际100,104次/节点），V0.6.2 已通过100万和300万 FE 递进验证（F1、CCSA-DES、20节点；300万阈值实际3,000,024次/节点，耗时2048.14秒）。见 [直连通道技术说明](DIRECT_CHANNEL.md)。
+
+## V0.7 Codabench 私有测试提交
+
+算法接口及 submission.json 保持不变。外层 ZIP 只含一个 submission.zip，内层 ZIP 根目录包含 submission.json 和源码。内层压缩及解压大小均不得超过32 MiB，最多2048个条目；不允许路径穿越、符号链接、重复文件、自定义平台启动命令。
+
+    python3 codabench/package_submission.py examples/rpc_numpy_search my_algorithm.zip
+
+起始包内也提供打包工具与 Python/C++ 示例。待组织者批准 Worker 后，进入私有竞赛的 My Submissions 上传外层 ZIP，注册和执行均需人工批准。预览测试仅为 F1、20节点、38 FE/节点，诊断指标不构成正式排名。平台侧只转发源码包并校验签名，实际代码在原有隔离节点容器执行。当前尚未在真实 Codabench 官方 Worker 上完成验收，未公开发布竞赛。详细见 [部署及提交指南](CODABENCH_PILOT.md)。
