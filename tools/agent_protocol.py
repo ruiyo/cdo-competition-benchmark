@@ -7,9 +7,11 @@ from __future__ import annotations
 import asyncio
 import math
 import json
+import time
 from typing import Protocol
 from collections import deque
 import numpy as np
+from batch_oracle import base_batch
 
 API = 'cdo.agent.jsonl.v1'
 MAX_FRAME = 2 * 1024 * 1024
@@ -73,13 +75,10 @@ class LegacyLocalOracle:
     def evaluate(self, node, points):
         # The original function may mutate z before its local conflict term.
         z = (np.asarray(points, dtype=np.float64) - self.shift) @ self.R.T
-        values = []
-        for row in z:
-            base, transformed = self.reference.base(self.kinds[node % len(self.kinds)], row)
-            value = float(base + self.config['weight'] * np.dot(self.A[node], transformed))
-            require(math.isfinite(value), 'Non-finite oracle value')
-            values.append(value)
-        return values
+        base, transformed = base_batch(self.kinds[node % len(self.kinds)],z)
+        values = base + self.config['weight'] * (transformed @ self.A[node])
+        require(np.isfinite(values).all(), 'Non-finite oracle value')
+        return values.tolist()
 
 class Session:
     def __init__(self, oracle, seed, budget, termination):
@@ -96,6 +95,10 @@ class Session:
         self.mail = [deque() for _ in range(self.n)]
         self.bytes = [0]*self.n
         self.changed = [asyncio.Event() for _ in range(self.n)]
+        self.profile={'requests':{},'request_bytes':0,'response_bytes':0,
+                      'json_decode_seconds':0.0,'json_encode_seconds':0.0,
+                      'oracle_compute_seconds':0.0,'max_queued_payload_bytes':0,
+                      'min_host_mem_available_kib':None}
 
     def status(self, i):
         return {'fes':self.fes[i], 'max_fes':self.budget,
@@ -147,7 +150,9 @@ class Session:
             require(isinstance(p,list) and 1<=len(p)<=MAX_BATCH,'Invalid evaluation batch size')
             points=[vector(x,self.d,self.oracle.bounds) for x in p]
             require(self.fes[i]+len(points)<=MAX_FES_COUNTER,'FE counter overflow')
+            start=time.perf_counter()
             values=self.oracle.evaluate(i,points)
+            self.profile['oracle_compute_seconds']+=time.perf_counter()-start
             self.fes[i]+=len(values)
             return {'values':values,**self.status(i)}
         if op in ('send_vectors','send_scalar'):
@@ -170,6 +175,7 @@ class Session:
                     and sum(self.bytes)+size<=MAX_TOTAL_QUEUE_BYTES,
                     'Receiver mailbox resource limit exceeded')
             self.mail[j].append((message,size));self.bytes[j]+=size
+            self.profile['max_queued_payload_bytes']=max(self.profile['max_queued_payload_bytes'],sum(self.bytes))
             self.events[i]+=1;self.population[i]+=count
             self.changed[j].set()
             return {'delivered':True,**self.status(i)}

@@ -1,0 +1,156 @@
+name: CDO CCSA-DES and resource validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/agent_protocol.py'
+      - 'tools/batch_oracle.py'
+      - 'tools/rpc_competition.py'
+      - 'sdk/**'
+      - 'docker/**'
+      - 'baselines/ccsa_des_sdk/**'
+      - 'baselines/reference/**'
+      - 'tests/ccsa_reference_check.py'
+      - 'tests/batch_oracle_check.py'
+      - 'tests/rpc_*/**'
+      - 'test_plans/rpc_*.json'
+      - '.github/workflows/ccsa-resource-validation.yml'
+permissions:
+  contents: read
+env:
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  NUMEXPR_NUM_THREADS: '1'
+jobs:
+  reference-and-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare original benchmark
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-numpy
+          python3 tools/prepare.py
+          python3 tools/audit.py
+          mkdir -p work/ccsa-reports
+      - name: Compare batch oracle against original row oracle
+        shell: bash
+        run: python3 tests/batch_oracle_check.py --dataset work/patched/Benchmarks --output work/ccsa-reports/oracle.json
+      - name: Validate CCSA-DES SDK on original cases
+        shell: bash
+        run: |
+          python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_ccsa_acceptance.json --output work/ccsa-reports/process --backend process
+          python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_ccsa_reference.json --output work/ccsa-reports/replay --backend process
+      - name: Replay recovered historical source
+        shell: bash
+        run: python3 tests/ccsa_reference_check.py --dataset work/patched/Benchmarks --plan test_plans/rpc_ccsa_reference.json --runs work/ccsa-reports/replay --output work/ccsa-reports/reference.json
+      - name: Check real message accounting and soft budget
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('work/ccsa-reports')
+          def load(p): return json.loads((root/p).read_text())
+          for folder,count,budget in [('process',10,173),('replay',4,344)]:
+              summary=load(folder+'/summary.json')
+              assert summary['status']=='pass' and summary['passed_runs']==summary['total_runs']==count,summary
+              for r in load(folder+'/runs.json'):
+                  assert set(r['fes_per_node'])=={344},r
+                  assert r['fes_overrun_max']==344-budget
+                  e=r['communication_events_total'];v=r['communicated_population_total']
+                  assert e>0 and 2*v==3*e and r['communication_cost_total']==e+v,r
+                  p=load(folder+'/'+r['case']+'_'+str(r['seed'])+'.profile.json')
+                  assert p['fes_total']==r['fes_total'] and p['requests']['evaluate']==12*len(r['fes_per_node'])
+                  assert p['request_bytes']>0 and p['response_bytes']>0
+          assert load('reference.json')['status']=='pass'
+          assert load('oracle.json')['evaluations_compared']==28*4*128
+          print('CCSA_SDK_PASS: 14 runs; 4 source replays; all 28 oracle cases')
+          (root/'acceptance.json').write_text(json.dumps({'status':'pass','ccsa_sdk_runs':14,'reference_replays':4,'source':'recovered_v3_reconstruction','author_original_verified':False,'formal_performance_validated':False},indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cdo-ccsa-oracle-validation
+          path: work/ccsa-reports/
+          if-no-files-found: warn
+          retention-days: 14
+  docker-resource:
+    needs: reference-and-oracle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare benchmark and isolated runtime
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-numpy
+          python3 tools/prepare.py
+          python3 tools/audit.py
+          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.5 .
+          mkdir -p work/resource-reports
+          { echo "CPU count: $(nproc)"; free -h; lscpu; docker info; } > work/resource-reports/runner_environment.txt
+      - name: Measure 20, 40 and 81 node Docker configurations
+        shell: bash
+        run: python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_short.json --output work/resource-reports/scale
+      - name: Measure 20 node runtime at increasing FE budgets
+        if: success() || failure()
+        shell: bash
+        run: |
+          python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_medium.json --output work/resource-reports/medium
+          python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_long.json --output work/resource-reports/long
+      - name: Verify timeout, memory and oversized frame rejection
+        if: success() || failure()
+        shell: bash
+        run: |
+          for kind in timeout memory oversize; do
+            plan=test_plans/rpc_failure_resource.json
+            if [ "$kind" = timeout ]; then plan=test_plans/rpc_failure_timeout.json; fi
+            if python3 tools/rpc_competition.py --submission "tests/rpc_$kind" --plan "$plan" --output "work/resource-reports/reject_$kind"; then
+              echo "Invalid $kind run unexpectedly passed"; exit 1
+            fi
+            test -z "$(docker ps -aq --filter name=cdo-)"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('work/resource-reports')
+          for kind in ('timeout','memory','oversize'):
+              folder=root/('reject_'+kind)
+              r=json.loads((folder/'F1_2026.evaluation.json').read_text())
+              assert r['status']=='fail' and 'metrics' not in r and not (folder/'F1_2026.csv').exists(),r
+              if kind=='timeout': assert r['error']=='TIMEOUT',r
+              elif kind=='memory':
+                  log=(folder/'F1_2026.logs/node_000.stderr.log')
+                  assert 'exited with code 137' in r['error'] or ('exited with code' in r['error'] and log.exists() and 'MEMORY_LIMIT_REJECTED' in log.read_text()),r
+              else:
+                  assert any(x in r['error'].lower() for x in ('oversized','longer than limit','chunk exceed','separator is not found','exceed the limit')),r
+              print('RESOURCE_REJECT_PASS',kind,r['error'])
+          (root/'negative_checks.json').write_text(json.dumps({'status':'pass','timeout':True,'memory':True,'oversized_frame':True,'no_success_metrics':True},indent=2)+'\n')
+          PY
+      - name: Summarize measured throughput without claiming full-budget validation
+        if: always()
+        shell: bash
+        run: |
+          python3 tools/summarize_resource_study.py --root work/resource-reports
+          test -z "$(docker ps -aq --filter name=cdo-)"
+      - name: Clean prototype containers
+        if: always()
+        shell: bash
+        run: docker ps -aq --filter name=cdo- | xargs -r docker rm -f || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cdo-resource-validation
+          path: work/resource-reports/
+          if-no-files-found: warn
+          retention-days: 14

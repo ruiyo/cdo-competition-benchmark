@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — multilingual SDK prototype v0.5
+# CDO Competition Benchmark — resource validation preview v0.6
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -42,14 +42,25 @@ The v0.3 standard interface and native regression passed on GitHub Actions. V0.4
 
 ## Multilingual SDK prototype (v0.5)
 
-V0.4 passed the trusted-process and 20-node Docker acceptance suite. V0.5 retains the same JSONL protocol and adds [C++17 SDK](docs/CPP_SDK.md), NumPy 2.2.6 in the Python image, and restricted C++ compilation. Both language runtimes use the same dataset, test plan, oracle, message broker and independent scorer. See [participant guide](docs/PARTICIPANT_GUIDE.md) and [Chinese quick start](docs/PARTICIPANT_GUIDE_ZH.md). The MASOIE adapter is an ordinary C++ submission; see [baseline provenance](baselines/README.md). The author-verified CCSA-DES implementation is still missing. The multilingual workflow measures actual compatibility; its success must not be assumed before it finishes.
+V0.4 passed the trusted-process and 20-node Docker acceptance suite. V0.5 retains the same JSONL protocol and adds [C++17 SDK](docs/CPP_SDK.md), NumPy 2.2.6 in the Python image, and restricted C++ compilation. Both language runtimes use the same dataset, test plan, oracle, message broker and independent scorer. See [participant guide](docs/PARTICIPANT_GUIDE.md) and [Chinese quick start](docs/PARTICIPANT_GUIDE_ZH.md). The MASOIE adapter is an ordinary C++ submission; see [baseline provenance](baselines/README.md). V0.5 passed its 23-run multilingual engineering acceptance suite. See the subsequent resource-validation section for the recovered CCSA-DES implementation.
+
+## Recovered CCSA-DES and resource validation (v0.6 preview)
+
+The historical v3 CCSA-DES research reconstruction is preserved byte-for-byte in the
+baseline reference directory. Its node-local SDK adapter uses the same evaluator and
+broker as other submissions. The new workflow checks source replay and all 28
+original cases against the unchanged row oracle, and measures 20/40/81-node Docker
+runs, increasing FE budgets, and timeout/memory/frame rejection.
+See [resource study](docs/RESOURCE_STUDY.md) and Actions. Full 3,000,000-FE
+performance is not measured. The v0.5 images and public JSONL contract are unchanged.
 
 ## Remaining stages
 
-1. Validate v0.5 cross-language SDK, isolated compilation and MASOIE adapter.
-2. Obtain and adapt the author-verified CCSA-DES source; compare both baselines with reference implementations.
-3. Measure formal-budget performance, larger container configurations and security limits.
-4. Private Codabench ingestion/scoring prototype and official worker limits.
+1. Complete CCSA SDK source-replay, oracle, resource and regression acceptance.
+2. Measure bottlenecks and determine formal-budget feasibility.
+3. Confirm author-original CCSA-DES code if available and run longer comparisons.
+4. Private Codabench integration, official worker limits and security review.
 5. Final evaluation rules, hidden problem design and competition release.
 
-The current Docker prototype reduces direct access to private data but is not a certified adversarial sandbox. The original benchmark remains unchanged apart from the previously documented F11 correction.
+The Docker prototype is not a certified adversarial sandbox. The original benchmark
+remains unchanged apart from the previously documented F11 correction.

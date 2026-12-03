@@ -24,14 +24,34 @@ bitwise equivalence to the original asynchronous paper implementation.
 Compare it with the native reference using fixed seeds and formal budgets
 before using it as the official MASOIE baseline.
 
-## CCSA-DES
+## CCSA-DES SDK adapter — recovered research implementation
 
-Chen et al., IEEE TEVC 29(6), 2819–2833 (2025),
-DOI 10.1109/TEVC.2025.3525713. The paper and prior experiment notebook
-reference have been identified, but no author-verified full implementation
-has been recovered for this repository. Do not label an approximate
-reimplementation as the official algorithm. Once the full source and
-provenance are available, port it using the same SDK submission contract,
-compare local update equations and stopping/communication behavior, and
-validate fixed-seed metrics against the reference. Until then its official
-baseline integration is pending. The general SDK does not depend on it.
+Recovered from cdo_baselines_v3_colab.zip/cdo_baselines_v3_colab/cdo_baselines/algorithms/ccsa_des.py.
+The archived source is preserved unchanged at [reference/ccsa_des_v3.py](reference/ccsa_des_v3.py).
+SHA-256: b756b47a262a15baada15aafbcae6814e9268fe853aff15b0e64b8305ad64acc
+
+The archived implementation describes itself as a reconstruction from Algorithm 1
+and Eqs. (2), (5)–(9), not author-original code. The newer V10.5 archive was identified
+but its raw bytes were inaccessible during recovery.
+
+[ccsa_des_sdk](ccsa_des_sdk) is an ordinary Python/NumPy submission. The paper-like
+configuration retains 34 offspring, 17 elites, 5 local steps, sigma0=1e-6,
+r1=0.01, r2=0.001, beta=0.97, normalized logarithmic recombination weights,
+the CSA default for cs, local ES, cumulative paths, gradient estimates, and
+inner/outer step adaptation.
+
+Contest-specific adaptations:
+- Per-node seed streams replace the centralized RNG; agents have only local evaluations and neighbor weights.
+- Each complete round costs 172 local FEs (5*34+2). The soft budget replaces the old hard remaining-budget check. The archived global consensus stop is not available; the adapter uses local budget stopping in both modes.
+- The position and previous path are sent together; the new gradient is sent separately because it depends on the position exchange. Each delivered two-phase directed edge exchange costs (1+2)+(1+1)=5, rather than the historical logger's conceptual single 3-vector send.
+- Original row-stochastic mixing weights are preserved; the self weight follows from the local neighbor-weight sum. The gradient sum includes self as in the archived code.
+- Final fitness and consensus are computed only by the organizer. No special baseline SDK or scoring rule is used.
+
+The reference-replay test runs the archived source with matched node RNG streams,
+original contest cases and round-aligned budgets. This is not proof of author-original
+or long-budget scientific equivalence. Check the actual workflow results.
+
+Local trusted engineering check:
+    python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_ccsa_acceptance.json --output work/ccsa-check --backend process
+
+The archived reference is organizer-side only.

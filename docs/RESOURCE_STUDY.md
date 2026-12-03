@@ -1,0 +1,64 @@
+# V0.6 preview — resource and throughput validation
+
+## Scope
+
+Engineering performance, not optimization quality. Dataset, FE accounting,
+communication accounting, final scorer, protocol and v0.5 images remain unchanged.
+The organizer uses a float64 vectorized batch kernel, compared against the
+independent unchanged row oracle.
+
+## Acceptance plan
+
+| Study | Cases | Seeds | FE threshold/node | Backend |
+| --- | --- | --- | ---: | --- |
+| CCSA SDK conformance | F1/F9/F17/F25/F11 | 2026,2027 | 173 | process |
+| Archived source replay | F1/F9/F25/F11 | 2026 | 344 | process |
+| Container scale | F1/F9/F17 | 2026 | 173 | Docker |
+| Medium budget | F1 | 2026 | 1720 | Docker |
+| Longer engineering budget | F1 | 2026 | 8600 | Docker |
+| Resource rejection | F1 | 2026 | 1 | Docker |
+
+The 173-FE threshold exercises two 172-FE rounds: actual 344 FEs/node.
+The replay budget aligns to two rounds so the archived hard-budget semantics
+do not truncate the round. Medium and longer tests use 10 and 50 rounds.
+No official 3,000,000-FE run is triggered. CCSA uses 34-offspring batches
+and two small neighbor messages per round; its throughput is not transferable
+to MASOIE or other submission workloads.
+
+## Profile fields
+
+- wall_seconds: elapsed organizer-side run including setup, evaluation and cleanup.
+- fes_total / evaluations_per_wall_second: actual accepted local evaluations and aggregate end-to-end throughput.
+- organizer_cpu_seconds: evaluator process only, excluding agent processes.
+- oracle_compute_seconds: accumulated time inside local oracle calls, not all request handling.
+- json_decode_seconds / json_encode_seconds: synchronous server parsing and serialization.
+- request_bytes / response_bytes: JSONL transport bytes, not ranking communication cost.
+- max_queued_payload_bytes: peak serialized queued payload, not heap or aggregate container memory.
+- min_host_mem_available_kib: sampled Linux host MemAvailable, not a per-container measurement.
+- organizer_peak_rss_kib_since_process_start: Linux process high-water mark, cumulative across the invocation.
+
+The resource summary contains per-run CSV/JSON, runner environment, negative
+checks, and an explicitly illustrative linear extrapolation from the longer F1
+CCSA run. It is not a measured formal-budget runtime or a Codabench feasibility
+claim.
+
+## Local execution
+
+    python3 tools/prepare.py
+    python3 tools/audit.py
+    python3 tests/batch_oracle_check.py --dataset work/patched/Benchmarks --output work/oracle-check.json
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.5 .
+    python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_short.json --output work/resource-reports/scale
+    python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_medium.json --output work/resource-reports/medium
+    python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_long.json --output work/resource-reports/long
+
+Run the Actions workflow for the complete negative-test and acceptance report.
+Check capacity before isolated workloads on shared hosts. An 81-node test can
+expose resource limits; do not describe it as passed before completion.
+
+## Remaining gates
+
+Full-budget experiments, larger population exchanges, resource-aware
+concurrency, reproducible per-container monitoring, Codabench restrictions
+and adversarial isolation review. No ranking rule or formal resource limit
+has been changed.

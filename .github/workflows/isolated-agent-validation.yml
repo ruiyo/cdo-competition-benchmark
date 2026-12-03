@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'tools/agent_protocol.py'
+      - 'tools/batch_oracle.py'
       - 'tools/rpc_competition.py'
       - 'tools/standard_*.py'
       - 'sdk/**'

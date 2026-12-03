@@ -1,6 +1,6 @@
 # CDO competition — Participant Technical Guide
 
-**Development release 0.5 · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
+**Development release 0.6-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
 
 This guide is the participant-facing technical contract. It explains how to
 implement, package and locally test an algorithm without editing the organizer's
@@ -313,8 +313,14 @@ The local test-plan timeout applies to each run including startup. C++ compilati
 
 - 0.5: C++17 SDK, NumPy 2.2.6, isolated C++ compilation, and MASOIE SDK compatibility adapter. Consult the multilingual workflow for actual acceptance status.
 
-Current limitations: Python and C++17 are the only isolated runtimes; formal-budget throughput, adversarial security hardening, additional languages/dependencies, author-verified CCSA-DES integration, baseline scientific equivalence, archive ingestion, Codabench and public leaderboard rules are not yet accepted. The Docker controls reduce direct
+- 0.6-preview: recovered CCSA-DES research implementation, vectorized organizer oracle and resource profiling. The public protocol, submission format and v0.5 image tags are unchanged. Consult the actual validation reports.
+
+Current limitations: Python and C++17 are the only isolated runtimes; formal-budget throughput, adversarial security hardening, additional languages/dependencies, author-original CCSA-DES verification (the recovered research reconstruction is distinct), baseline scientific equivalence, archive ingestion, Codabench and public leaderboard rules are not yet accepted. The Docker controls reduce direct
 access but do not prove that containers are a sufficient public security
 boundary. Resource exhaustion, side channels, host isolation and fair
 overshoot rules still require review. Consult the version and validation
 reports in the repository before using a development release.
+
+## 10. Engineering profiling and baseline examples
+
+Per-run profile JSON records wall time, total FEs, throughput, serialized request/response traffic, oracle/JSON processing times and sampled resource indicators. These are engineering diagnostics, not ranking metrics. See [resource study](RESOURCE_STUDY.md). The recovered CCSA-DES adapter at baselines/ccsa_des_sdk uses only the public Python SDK; see [baseline provenance](../baselines/README.md). Formal budgets and resource limits remain provisional.

@@ -11,6 +11,7 @@ import csv
 import json
 import math
 import os
+import resource
 import re
 import shutil
 import signal
@@ -170,12 +171,16 @@ async def serve(proc,node,session,log_path):
             line=await proc.stdout.readline()
             if not line: break
             require(len(line)<=MAX_FRAME and line.endswith(b'\n'),'Oversized or incomplete protocol frame')
+            decode_start=time.perf_counter()
             req=json.loads(line,parse_constant=reject_constant,object_pairs_hook=unique_keys)
+            session.profile['json_decode_seconds']+=time.perf_counter()-decode_start
+            session.profile['request_bytes']+=len(line)
             require(isinstance(req,dict) and type(req.get('id')) is int and req['id']==expected_id,
                     'Requests must have sequential integer ids starting at 1')
             expected_id+=1
             try:
                 result=await session.request(node,req,len(line))
+                ops=session.profile['requests'];op=req['op'];ops[op]=ops.get(op,0)+1
                 response={'id':req['id'],'ok':True,'result':result}
             except ValueError as e:
                 # A malformed or forbidden request fails the entire run. No
@@ -183,7 +188,10 @@ async def serve(proc,node,session,log_path):
                 proc.stdin.write((json.dumps({'id':req['id'],'ok':False,'error':str(e)})+'\n').encode())
                 await proc.stdin.drain()
                 raise
+            encode_start=time.perf_counter()
             encoded=(json.dumps(response,allow_nan=False,separators=(',',':'))+'\n').encode()
+            session.profile['json_encode_seconds']+=time.perf_counter()-encode_start
+            session.profile['response_bytes']+=len(encoded)
             require(len(encoded)<=MAX_FRAME,'Response exceeds frame limit')
             proc.stdin.write(encoded);await proc.stdin.drain()
         rc=await proc.wait()
@@ -192,6 +200,11 @@ async def serve(proc,node,session,log_path):
     finally:
         if proc.stdin:
             proc.stdin.close()
+        if proc.returncode is not None and not stderr.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(stderr),timeout=1)
+            except asyncio.TimeoutError:
+                pass
         if not stderr.done():
             stderr.cancel()
         await asyncio.gather(stderr,return_exceptions=True)
@@ -211,6 +224,19 @@ async def clean(procs,names,backend):
         try: await asyncio.wait_for(asyncio.gather(*(p.wait() for p in procs),return_exceptions=True),timeout=10)
         except asyncio.TimeoutError: pass
 
+async def sample_host_memory(session):
+    # Host-wide MemAvailable, not per-container RSS or a guarantee of cgroup headroom.
+    while True:
+        try:
+            for line in Path('/proc/meminfo').read_text().splitlines():
+                if line.startswith('MemAvailable:'):
+                    value=int(line.split()[1]); prev=session.profile['min_host_mem_available_kib']
+                    session.profile['min_host_mem_available_kib']=value if prev is None else min(prev,value)
+                    break
+        except (OSError,ValueError):
+            pass
+        await asyncio.sleep(.5)
+
 async def execute(session,stage,submission,artifact,backend,logdir,timeout):
     procs=[];names=[];tasks=[]
     token='cdo-'+uuid.uuid4().hex[:16]
@@ -226,9 +252,12 @@ async def execute(session,stage,submission,artifact,backend,logdir,timeout):
             procs.append(p)
             tasks.append(asyncio.create_task(serve(p,node,session,logdir/f'node_{node:03d}.stderr.log')))
         await asyncio.gather(*tasks)
+    monitor=asyncio.create_task(sample_host_memory(session))
     try:
         await asyncio.wait_for(run(),timeout=timeout)
     finally:
+        monitor.cancel()
+        await asyncio.gather(monitor,return_exceptions=True)
         for t in tasks:
             if not t.done(): t.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
@@ -281,9 +310,10 @@ def test(args):
                 for seed in plan['seeds']:
                     stem=f'{case}_{seed}'
                     entry={'algorithm_id':submission['algorithm_id'],'case':case,'seed':seed,'status':'fail'}
+                    session=None
+                    start=time.monotonic();cpu_start=time.process_time()
                     try:
                         session=Session(dataset.create_local_oracle(case),seed,plan['max_fes_per_node'],plan['termination'])
-                        start=time.monotonic()
                         asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds']))
                         record=make_record(dataset,case,seed,plan,session,time.monotonic()-start,out/(stem+'.csv'))
                         write_json(out/(stem+'.native.json'),record)
@@ -293,6 +323,16 @@ def test(args):
                         entry['error']='TIMEOUT'
                     except Exception as e:
                         entry['error']=str(e) or type(e).__name__
+                    if session is not None:
+                        wall=time.monotonic()-start
+                        profile={'schema':'cdo.profile.v1','algorithm_id':submission['algorithm_id'],
+                                 'case':case,'seed':seed,'nodes':session.n,'budget':session.budget,
+                                 'backend':args.backend,'status':entry['status'],'wall_seconds':wall,
+                                 'organizer_cpu_seconds':time.process_time()-cpu_start,
+                                 'organizer_peak_rss_kib_since_process_start':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                                 'fes_total':sum(session.fes),'evaluations_per_wall_second':sum(session.fes)/max(wall,1e-12),
+                                 **session.profile}
+                        write_json(out/(stem+'.profile.json'),profile)
                     write_json(out/(stem+'.evaluation.json'),entry)
                     rows.append(entry)
                     print(entry['status'].upper(),submission['algorithm_id'],stem,entry.get('error',entry.get('metrics')),flush=True)

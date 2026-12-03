@@ -8,6 +8,7 @@ on:
       - 'docker/**'
       - 'tools/rpc_competition.py'
       - 'tools/agent_protocol.py'
+      - 'tools/batch_oracle.py'
       - 'tools/prepare_baselines.py'
       - 'tools/standard_*.py'
       - 'baselines/**'
