@@ -27,7 +27,9 @@ from competition import load_plan, evaluate, read_json
 from standard_dataset import Legacy2025Dataset
 from agent_protocol import API, MAX_FRAME, Session, require
 
-IMAGE = 'cdo-agent-python:0.4'
+IMAGES = {'python':'cdo-agent-python:0.5','cpp':'cdo-agent-cpp:0.5'}
+MAX_BINARY_BYTES = 32 * 1024 * 1024
+COMPILE_TIMEOUT = 180
 MAX_SUBMISSION_BYTES = 32 * 1024 * 1024
 MAX_LOG_BYTES = 65536
 
@@ -35,12 +37,25 @@ def load_submission(directory):
     root=Path(directory).resolve()
     require(root.is_dir(), 'Submission directory missing')
     s=read_json(root/'submission.json')
-    require(set(s)=={'schema','api','algorithm_id','language','entrypoint'},'Unexpected submission manifest fields')
-    require(s['schema']=='cdo.submission.v1' and s['api']==API and s['language']=='python','Unsupported submission runtime')
+    require(isinstance(s,dict) and s.get('language') in IMAGES,'Unsupported submission runtime')
+    lang=s['language']
+    expected={'schema','api','algorithm_id','language'}|({'entrypoint'} if lang=='python' else {'sources'})
+    require(set(s)==expected,'Unexpected submission manifest fields')
+    require(s['schema']=='cdo.submission.v1' and s['api']==API,'Unsupported submission API')
     require(isinstance(s['algorithm_id'],str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}',s['algorithm_id']),'Invalid algorithm_id')
-    entry=s['entrypoint']
-    require(isinstance(entry,str) and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*\.py',entry),'Entrypoint must be a root-level .py file')
-    require((root/entry).is_file(),'Entrypoint not found')
+    if lang=='python':
+        entry=s['entrypoint']
+        require(isinstance(entry,str) and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*\.py',entry),'Entrypoint must be a root-level .py file')
+        require((root/entry).is_file(),'Entrypoint not found')
+    else:
+        sources=s['sources']
+        require(isinstance(sources,list) and 1<=len(sources)<=128,'Invalid C++ source list')
+        for rel in sources:
+            require(isinstance(rel,str) and all(re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*',p) for p in rel.split('/')),
+                    'Invalid C++ source path')
+            p=(root/rel).resolve()
+            require(root in p.parents and p.is_file() and p.suffix in ('.cpp','.cc','.cxx'),'Invalid C++ source file')
+        require(len(set(sources))==len(sources),'Duplicate C++ sources')
     return root,s
 
 def stage_submission(root,target):
@@ -62,25 +77,71 @@ def stage_submission(root,target):
             shutil.copyfile(p,dst);dst.chmod(0o644)
     target.chmod(0o755)
 
-def command(backend,stage,entry,name):
+def docker_limits(name,memory,pids,scratch):
+    return ['docker','run','--rm','--pull','never','-i','--name',name,
+            '--network','none','--ipc','private','--read-only','--cap-drop','ALL',
+            '--security-opt','no-new-privileges','--user','65534:65534',
+            '--pids-limit',str(pids),'--memory',memory,'--memory-swap',memory,
+            '--cpus','1','--ulimit','nofile=64:64',
+            '--tmpfs',f'/tmp:rw,noexec,nosuid,nodev,size={scratch},mode=1777',
+            '-e','OMP_NUM_THREADS=1','-e','OPENBLAS_NUM_THREADS=1',
+            '-e','MKL_NUM_THREADS=1','-e','NUMEXPR_NUM_THREADS=1']
+
+def command(backend,stage,submission,artifact,name):
+    lang=submission['language']
     if backend=='docker':
-        return ['docker','run','--rm','-i','--name',name,
-                '--network','none','--ipc','private','--read-only',
-                '--cap-drop','ALL','--security-opt','no-new-privileges',
-                '--user','65534:65534','--pids-limit','32',
-                '--memory','128m','--memory-swap','128m',
-                '--cpus','1','--ulimit','nofile=64:64',
-                '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777',
-                '--mount',f'type=bind,src={stage},dst=/submission,readonly',
-                '--workdir','/submission','--entrypoint','python3',IMAGE,
-                '-B','-u','/submission/'+entry]
-    return [sys.executable,'-B','-u',str(stage/entry)]
+        prefix=docker_limits(name,'128m',32,'16m')+[
+            '--mount',f'type=bind,src={stage},dst=/submission,readonly',
+            '--workdir','/submission']
+        if lang=='python':
+            return prefix+['--entrypoint','python3',IMAGES[lang],'-B','-u','/submission/'+submission['entrypoint']]
+        return prefix+['--mount',f'type=bind,src={artifact},dst=/agent,readonly',
+                       '--entrypoint','/agent',IMAGES[lang]]
+    if lang=='python': return [sys.executable,'-B','-u',str(stage/submission['entrypoint'])]
+    return [str(artifact)]
+
+async def compile_cpp(stage,submission,temp,backend,log):
+    # The untrusted C++ source is compiled inside a separate restricted
+    # container, never with an organizer-side compiler in Docker mode.
+    build=temp/'build';build.mkdir(mode=0o777);build.chmod(0o777)
+    name='cdo-build-'+uuid.uuid4().hex[:16]
+    if backend=='docker':
+        cmd=docker_limits(name,'1g',64,'256m')+[
+            '--ulimit','fsize=33554432:33554432',
+            '--mount',f'type=bind,src={stage},dst=/submission,readonly',
+            '--mount',f'type=bind,src={build},dst=/output',
+            '--workdir','/submission','--entrypoint','g++',IMAGES['cpp'],
+            '-std=c++17','-O2','-DNDEBUG','-I/opt/cdo/sdk','-I/usr/include/eigen3','-I/submission',
+            *('/submission/'+p for p in submission['sources']),'-o','/output/agent']
+    else:
+        require(shutil.which('g++'),'Trusted local C++ compiler missing')
+        cmd=['g++','-std=c++17','-O2','-DNDEBUG','-I'+str(ROOT/'sdk/cpp'),'-I/usr/include/eigen3','-I'+str(stage),
+             *(str(stage/p) for p in submission['sources']),'-o',str(build/'agent')]
+    proc=await asyncio.create_subprocess_exec(*cmd,stdin=asyncio.subprocess.DEVNULL,stdout=asyncio.subprocess.PIPE,
+              stderr=asyncio.subprocess.STDOUT,cwd=stage,start_new_session=True,
+              env=child_env() if backend=='process' else None)
+    drain=asyncio.create_task(drain_stderr(proc.stdout,log))
+    try:
+        await asyncio.wait_for(asyncio.gather(proc.wait(),drain),timeout=COMPILE_TIMEOUT)
+        require(proc.returncode==0,'C++ compilation failed; see compile.log')
+    finally:
+        if not drain.done(): drain.cancel()
+        await asyncio.gather(drain,return_exceptions=True)
+        await clean([proc],[name] if backend=='docker' else [],backend)
+    source=build/'agent'
+    st=source.lstat()
+    require(stat.S_ISREG(st.st_mode) and 0<st.st_size<=MAX_BINARY_BYTES,'Invalid compiled executable')
+    artifact=temp/'agent'
+    shutil.copyfile(source,artifact)
+    artifact.chmod(0o555)
+    return artifact
 
 def child_env():
     # This is hygiene, not isolation; process mode can still read host files.
     return {'PATH':os.environ.get('PATH','/usr/bin:/bin'),'LANG':'C.UTF-8',
             'HOME':'/tmp','PYTHONPATH':str(ROOT/'sdk/python'),
-            'PYTHONDONTWRITEBYTECODE':'1','PYTHONUNBUFFERED':'1'}
+            'PYTHONDONTWRITEBYTECODE':'1','PYTHONUNBUFFERED':'1',
+            'OMP_NUM_THREADS':'1','OPENBLAS_NUM_THREADS':'1','MKL_NUM_THREADS':'1','NUMEXPR_NUM_THREADS':'1'}
 
 def reject_constant(x):
     raise ValueError('Invalid JSON constant: '+x)
@@ -150,7 +211,7 @@ async def clean(procs,names,backend):
         try: await asyncio.wait_for(asyncio.gather(*(p.wait() for p in procs),return_exceptions=True),timeout=10)
         except asyncio.TimeoutError: pass
 
-async def execute(session,stage,entry,backend,logdir,timeout):
+async def execute(session,stage,submission,artifact,backend,logdir,timeout):
     procs=[];names=[];tasks=[]
     token='cdo-'+uuid.uuid4().hex[:16]
     logdir.mkdir(parents=True,exist_ok=True)
@@ -158,7 +219,7 @@ async def execute(session,stage,entry,backend,logdir,timeout):
         for node in range(session.n):
             name=f'{token}-{node}'
             if backend=='docker': names.append(name)
-            p=await asyncio.create_subprocess_exec(*command(backend,stage,entry,name),
+            p=await asyncio.create_subprocess_exec(*command(backend,stage,submission,artifact,name),
                   stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
                   stderr=asyncio.subprocess.PIPE,limit=MAX_FRAME+1,cwd=stage,
                   env=child_env() if backend=='process' else None,start_new_session=True)
@@ -207,13 +268,15 @@ def test(args):
     try:
         if args.backend=='docker':
             require(shutil.which('docker'),'Docker is required (no automatic fallback)')
-            subprocess.run(['docker','image','inspect',IMAGE],stdout=subprocess.DEVNULL,check=True,timeout=30)
+            subprocess.run(['docker','image','inspect',IMAGES[submission['language']]],stdout=subprocess.DEVNULL,check=True,timeout=30)
         write_json(out/'dataset.json',dataset.public_catalog())
         write_json(out/'test_plan.json',plan)
         write_json(out/'submission.json',submission)
         with tempfile.TemporaryDirectory(prefix='cdo-submission-') as tmp:
-            stage=Path(tmp)/'submission'
+            temp=Path(tmp)
+            stage=temp/'submission'
             stage_submission(root,stage)
+            artifact=asyncio.run(compile_cpp(stage,submission,temp,args.backend,out/'compile.log')) if submission['language']=='cpp' else None
             for case in plan['cases']:
                 for seed in plan['seeds']:
                     stem=f'{case}_{seed}'
@@ -221,7 +284,7 @@ def test(args):
                     try:
                         session=Session(dataset.create_local_oracle(case),seed,plan['max_fes_per_node'],plan['termination'])
                         start=time.monotonic()
-                        asyncio.run(execute(session,stage,submission['entrypoint'],args.backend,out/(stem+'.logs'),plan['timeout_seconds']))
+                        asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds']))
                         record=make_record(dataset,case,seed,plan,session,time.monotonic()-start,out/(stem+'.csv'))
                         write_json(out/(stem+'.native.json'),record)
                         entry.update(evaluate(dataset,plan,case,seed,record,out/(stem+'.csv')))
@@ -242,7 +305,7 @@ def test(args):
         ok=count==len(plan['cases'])*len(plan['seeds'])
         write_json(out/'summary.json',{'schema':'cdo.evaluation.v1','status':'pass' if ok else 'fail',
                    'algorithm_id':submission['algorithm_id'],'dataset':dataset.identity,
-                   'backend':args.backend,'trust_model':trust,'passed_runs':count,'total_runs':len(rows),
+                   'backend':args.backend,'language':submission['language'],'trust_model':trust,'passed_runs':count,'total_runs':len(rows),
                    'scientific_performance_validated':False})
         return 0 if ok else 1
     except Exception as e:

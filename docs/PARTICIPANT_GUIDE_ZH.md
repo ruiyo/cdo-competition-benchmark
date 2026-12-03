@@ -1,6 +1,6 @@
 # CDO 参赛者技术手册（中文快速入门）
 
-版本：V0.4 开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
+版本：V0.5 开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
 [Participant Technical Guide](PARTICIPANT_GUIDE.md)。
 
 ## 参赛任务
@@ -18,7 +18,9 @@
 
 submission.json 包含 schema=cdo.submission.v1、api=cdo.agent.jsonl.v1、
 algorithm_id、language=python、entrypoint=agent.py。
-当前隔离运行环境支持 Python 3.12 标准库；C++/MPI 仍为可信开发接口。
+当前隔离运行环境支持 Python 3.12 + NumPy 2.2.6 以及 C++17 + Eigen + nlohmann/json。
+C++ 使用 language=cpp、sources=["agent.cpp"] 代替 entrypoint，并提供 main()。
+C++ SDK 见 [C++ 技术指南](CPP_SDK.md)；原生 C++/MPI 仍为独立的可信开发接口。
 请不要在提交包中包含自定义评测器、Dockerfile、启动脚本或外部依赖安装命令。
 
 ## 最简算法
@@ -45,6 +47,19 @@ send_scalar(peer, value, tag) 发送单个标量；receive 和 poll 分别为阻
 非阻塞接收。闭合状态和退休节点处理规则见英文技术手册。
 标准输出只能用于协议，日志使用 log 或 stderr。
 
+## C++ SDK 快速入门
+
+    #include "cdo_agent.hpp"
+    int main(){
+        cdo::Agent a;
+        cdo::Vector x(a.dimension, 0.0);
+        while(!a.budget_reached()) a.evaluate(x);
+        a.finish(x);
+    }
+
+以上仅为接口示例。C++ 与 Python 共用局部目标评价、邻居通信、FE 计数和独立评估服务。
+Docker 模式由组织者使用固定编译命令在独立受限容器中编译，不允许自定义编译命令。
+
 ## 评价规则
 
 目标值为各节点最终解均值处的局部目标平均值；共识误差为各最终解到均值的
@@ -64,8 +79,15 @@ FE 预算保持软限制：完整迭代后判断终止，不截断最后一轮�
 
 process 后端只适合可信开发。隔离测试：
 
-    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.4 .
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.5 .
     python3 tools/rpc_competition.py --submission examples/rpc_neighbor_search --plan test_plans/rpc_docker_acceptance.json --output work/isolated
+
+C++ 隔离测试：
+
+    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.5 .
+    python3 tools/rpc_competition.py --submission examples/rpc_cpp_search --plan test_plans/rpc_docker_acceptance.json --output work/cpp-isolated
 
 使用新的空结果目录。输出 summary.json、runs.csv、每次运行的评价 JSON、
 最终节点解和日志。该开发版测试不代表正式性能排名。
+
+V0.5 已加入跨语言一致性验证工作流，运行状态以实际验收报告为准。MASOIE SDK 版为通信适配版本，CCSA-DES 作者源码尚未核实。正式预算性能、80+节点容器资源和公开竞赛安全审计尚待验证。

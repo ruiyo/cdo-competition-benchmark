@@ -1,6 +1,6 @@
 # CDO competition — Participant Technical Guide
 
-**Development release 0.4 · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
+**Development release 0.5 · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
 
 This guide is the participant-facing technical contract. It explains how to
 implement, package and locally test an algorithm without editing the organizer's
@@ -38,12 +38,7 @@ executes a separate copy of the submitted program, with its own random seed
 and local state. The evaluator assigns identity from the connection, not from
 a request field supplied by the participant.
 
-The Python SDK communicates over standard input/output using one UTF-8 JSON
-object per line. You may implement the same wire protocol yourself, but the
-current launcher supports only the organizer's Python runtime. Native C++/MPI
-is retained as a trusted research/development interface (see
-INTERFACE_SPEC.md), not an isolated competition submission track. Additional
-language runtimes will be announced and tested separately.
+The Python and C++17 SDKs communicate with the same service over standard input/output using one UTF-8 JSON object per line. The runtime is selected by the submission manifest. Native C++/MPI remains a separate trusted research/development interface (see INTERFACE_SPEC.md), not an isolated submission track. The isolated C++ SDK does not expose MPI. Additional languages require separate runtime adapters.
 
 In Docker mode the evaluator starts a separate restricted container per node,
 with no network, a read-only submission mount, no benchmark data mount, a
@@ -70,14 +65,12 @@ Example submission.json:
       "entrypoint": "agent.py"
     }
 
-The entrypoint must be a root-level .py file. The algorithm ID uses letters,
+For Python, entrypoint must be a root-level .py file. For C++, use the same schema and api, set language to "cpp", replace entrypoint with sources (a list of relative .cpp/.cc/.cxx paths), and implement exactly one main() in the source set. See [C++ SDK Guide](CPP_SDK.md). The algorithm ID uses letters,
 digits, underscores or hyphens (1–64 characters; starts with an alphanumeric
 character). Package regular files only, with no symbolic links, special files
 or external paths. The current staging limits are 32 MiB and 2048 files.
 The organizer selects the runtime; do not submit a Dockerfile, custom launch
-command, evaluator or package-install command. The prototype provides Python
-3.12 and the standard library. Third-party dependencies and other languages
-are not supported in this runtime yet. A formal packaging/archive format will
+command, evaluator or package-install command. The Python runtime provides Python 3.12, the standard library and NumPy 2.2.6. The C++ runtime provides C++17, Eigen and nlohmann/json from the organizer image. No participant dependency installation is allowed. C++ source is compiled once per test invocation inside a restricted build container in Docker mode, with a fixed compiler command, a read-only source mount and a separate output mount. The resulting executable is mounted read-only in each agent container. A formal packaging/archive format will
 be announced for platform submissions.
 
 ## 4. Quick-start example
@@ -136,7 +129,7 @@ in-bounds D-vector and exit with code 0.
 | finish(x) | Submit final D-vector and close the agent's optimization session |
 | log(...) | Write debugging output to stderr |
 
-Use plain Python numeric sequences. All numbers must be finite; objective
+Use Python numeric sequences or NumPy arrays; the Python SDK converts numeric elements to JSON-compatible float values. Use cdo::Vector and cdo::Population in C++; the [C++ SDK Guide](CPP_SDK.md) describes the equivalent member and method names. All numbers must be finite; objective
 points and final solutions must be within inclusive bounds. Communication
 vectors must have length D but need not lie within the search bounds, allowing
 velocity/direction states. The broker charges all D-vectors as individuals.
@@ -231,7 +224,7 @@ its root:
     python3 tools/audit.py
     python3 tools/competition.py catalog --output work/catalog.json
 
-For trusted debugging without Docker:
+For trusted debugging without Docker, install g++, nlohmann-json3-dev and libeigen3-dev if testing C++, and use a local Python NumPy installation if needed (its version may differ from the Docker runtime):
 
     python3 tools/rpc_competition.py \
         --submission examples/rpc_neighbor_search \
@@ -243,12 +236,20 @@ For the isolated development backend, install Docker separately and ensure
 your user can run the Docker CLI. Build the organizer-controlled runtime:
 
     docker build -f docker/agent-python.Dockerfile \
-        -t cdo-agent-python:0.4 .
+        -t cdo-agent-python:0.5 .
 
     python3 tools/rpc_competition.py \
         --submission examples/rpc_neighbor_search \
         --plan test_plans/rpc_docker_acceptance.json \
         --output work/my-isolated-run
+
+For an isolated C++ submission, build the C++ image and use the same evaluator:
+
+    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.5 .
+    python3 tools/rpc_competition.py \
+        --submission examples/rpc_cpp_search \
+        --plan test_plans/rpc_docker_acceptance.json \
+        --output work/my-cpp-run
 
 Replace --submission with your own directory. Reports must be in a new empty
 directory outside the submission. The test plan is organizer-owned; changing
@@ -301,7 +302,7 @@ a limit fails the run. These are engineering resource limits, subject to
 revision for the formal competition. Docker limits in the prototype are
 128 MiB memory per node, one CPU quota, 32 PIDs, 64 file descriptors, and
 16 MiB private scratch. No network access or writable submission files.
-The local test-plan timeout applies to the entire run including startup.
+The local test-plan timeout applies to each run including startup. C++ compilation is a separate step with a 180-second time limit, 1 GiB memory, 64 PIDs, a 256 MiB scratch filesystem and a 32 MiB executable limit in Docker mode. The compiler container is not given the dataset or evaluator files. Runtime agents still use the common 128 MiB and one CPU quota. These limits are provisional; formal budget and resource feasibility must be measured.
 
 ## 9. Release and compatibility
 
@@ -310,11 +311,9 @@ The local test-plan timeout applies to the entire run including startup.
 - 0.4: JSONL agent protocol, Python SDK, separate broker/oracle and Docker
   isolation prototype. Native MPI is a separate trusted development track.
 
-Current limitations: only Python stdlib is enabled for isolated submissions;
-the original local objective adapter uses NumPy on the organizer side;
-formal-budget throughput, adversarial security hardening, additional
-languages, baseline adapters, archive ingestion, Codabench and public
-leaderboard rules are not yet accepted. The Docker controls reduce direct
+- 0.5: C++17 SDK, NumPy 2.2.6, isolated C++ compilation, and MASOIE SDK compatibility adapter. Consult the multilingual workflow for actual acceptance status.
+
+Current limitations: Python and C++17 are the only isolated runtimes; formal-budget throughput, adversarial security hardening, additional languages/dependencies, author-verified CCSA-DES integration, baseline scientific equivalence, archive ingestion, Codabench and public leaderboard rules are not yet accepted. The Docker controls reduce direct
 access but do not prove that containers are a sufficient public security
 boundary. Resource exhaustion, side channels, host isolation and fair
 overshoot rules still require review. Consult the version and validation

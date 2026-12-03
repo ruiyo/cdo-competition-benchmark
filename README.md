@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — isolated agent prototype v0.4
+# CDO Competition Benchmark — multilingual SDK prototype v0.5
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -40,12 +40,16 @@ The phase 1 native regression passed on GitHub Actions (18/18 runs). The next st
 
 The v0.3 standard interface and native regression passed on GitHub Actions. V0.4 adds an organizer-owned JSONL oracle/message broker, Python SDK and per-node Docker backend. Read the [Participant Technical Guide](docs/PARTICIPANT_GUIDE.md) ([中文快速入门](docs/PARTICIPANT_GUIDE_ZH.md)) before writing an agent. This is a development contract, not a released contest. The explicit process backend is trusted-only. The Docker backend is a limited prototype and requires additional security and resource review before public submissions. Consult the isolated-agent Actions acceptance report for actual verification.
 
+## Multilingual SDK prototype (v0.5)
+
+V0.4 passed the trusted-process and 20-node Docker acceptance suite. V0.5 retains the same JSONL protocol and adds [C++17 SDK](docs/CPP_SDK.md), NumPy 2.2.6 in the Python image, and restricted C++ compilation. Both language runtimes use the same dataset, test plan, oracle, message broker and independent scorer. See [participant guide](docs/PARTICIPANT_GUIDE.md) and [Chinese quick start](docs/PARTICIPANT_GUIDE_ZH.md). The MASOIE adapter is an ordinary C++ submission; see [baseline provenance](baselines/README.md). The author-verified CCSA-DES implementation is still missing. The multilingual workflow measures actual compatibility; its success must not be assumed before it finishes.
+
 ## Remaining stages
 
-1. Verify algorithm-independent dataset, submission, test and evaluation interfaces.
-2. Isolate untrusted agents behind a transport-neutral, local-only API and validate accounting.
-3. Integrate MASOIE and CCSA-DES as clients of the same standard interfaces.
+1. Validate v0.5 cross-language SDK, isolated compilation and MASOIE adapter.
+2. Obtain and adapt the author-verified CCSA-DES source; compare both baselines with reference implementations.
+3. Measure formal-budget performance, larger container configurations and security limits.
 4. Private Codabench ingestion/scoring prototype and official worker limits.
-5. Formal evaluation rules and hidden problem design only after prior gates pass.
+5. Final evaluation rules, hidden problem design and competition release.
 
-This trusted-baseline framework is not yet secure against adversarial submissions. Separate hidden objective data and enforce local evaluation and neighbor communication outside participant code before publishing a public contest.
+The current Docker prototype reduces direct access to private data but is not a certified adversarial sandbox. The original benchmark remains unchanged apart from the previously documented F11 correction.

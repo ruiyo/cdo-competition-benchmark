@@ -52,18 +52,18 @@ class Agent:
         return self.evaluate_batch([x])[0]
 
     def evaluate_batch(self,points):
-        return self._call('evaluate',points=[list(x) for x in points])['values']
+        return self._call('evaluate',points=[[float(v) for v in x] for x in points])['values']
 
     def status(self):
         return self._call('status')
 
     def send_vectors(self,peer,vectors,tag=0):
         """One send event plus len(vectors) logical individuals."""
-        return self._call('send_vectors',peer=peer,tag=tag,vectors=[list(v) for v in vectors])['delivered']
+        return self._call('send_vectors',peer=peer,tag=tag,vectors=[[float(x) for x in v] for v in vectors])['delivered']
 
     def send_scalar(self,peer,value,tag=0):
         """One scalar-only send event, no individuals."""
-        return self._call('send_scalar',peer=peer,tag=tag,value=value)['delivered']
+        return self._call('send_scalar',peer=peer,tag=tag,value=float(value))['delivered']
 
     def receive(self,peer=None,tag=None,block=True):
         """Return {'message': dict or None, 'closed': bool}."""
@@ -74,7 +74,7 @@ class Agent:
 
     def finish(self,x):
         """Submit the node's final decision. Return from your program afterwards."""
-        return self._call('finish',x=list(x))
+        return self._call('finish',x=[float(v) for v in x])
 
 def log(*args,**kwargs):
     print(*args,file=sys.stderr,**kwargs)
