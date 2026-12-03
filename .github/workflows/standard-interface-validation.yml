@@ -1,0 +1,80 @@
+name: CDO standard interface validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/standard_*.py'
+      - 'tools/competition.py'
+      - 'tools/run_validation.py'
+      - 'overlay/**'
+      - 'examples/**'
+      - 'test_plans/**'
+      - '.github/workflows/standard-interface-validation.yml'
+permissions:
+  contents: read
+jobs:
+  validate-interface:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ openmpi-bin libopenmpi-dev libeigen3-dev python3-numpy
+      - name: Verify dataset and export public catalog
+        shell: bash
+        run: |
+          python3 tools/prepare.py
+          python3 tools/audit.py
+          python3 tools/competition.py catalog --output work/standard-reports/catalog.json
+      - name: Validate arbitrary independent-search submission
+        shell: bash
+        run: python3 tools/competition.py test --submission examples/independent_search --plan test_plans/interface_acceptance.json --output work/standard-reports/independent
+      - name: Validate arbitrary neighbor-search submission
+        shell: bash
+        run: python3 tools/competition.py test --submission examples/neighbor_search --plan test_plans/interface_acceptance.json --output work/standard-reports/neighbor
+      - name: Re-evaluate stored solutions independently
+        shell: bash
+        run: |
+          python3 tools/competition.py evaluate --plan test_plans/interface_acceptance.json --case F1 --seed 2026 --record work/standard-reports/neighbor/F1_2026.native.json --solutions work/standard-reports/neighbor/F1_2026.csv --output work/standard-reports/rescore.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('work/standard-reports')
+          def load(p): return json.loads((root/p).read_text())
+          c=load('catalog.json')
+          assert len(c['cases'])==28
+          assert all(set(x)=={'id','nodes','dimension','lower_bound','upper_bound'} for x in c['cases'])
+          for name, expected_fes in [('independent',42),('neighbor',40)]:
+              s=load(name+'/summary.json')
+              assert s['status']=='pass' and s['passed_runs']==s['total_runs']==10
+              runs=load(name+'/runs.json')
+              for r in runs:
+                  assert all(x==expected_fes for x in r['fes_per_node'])
+                  if name=='independent':
+                      assert r['communication_events_total']==r['communicated_population_total']==r['communication_cost_total']==0
+                  else:
+                      assert r['communication_events_total']>0
+                      assert r['communicated_population_total']==r['communication_events_total']
+                      assert r['communication_cost_total']==2*r['communication_events_total']
+          standalone=load('rescore.json')
+          integrated=load('neighbor/F1_2026.evaluation.json')
+          assert standalone['metrics']==integrated['metrics']
+          assert standalone['solutions_sha256']==integrated['solutions_sha256']
+          print('STANDARD_INTERFACE_PASS: 20/20 runs, flexible FE/communication, standalone rescoring')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cdo-standard-interface-validation
+          path: work/standard-reports/
+          if-no-files-found: warn
+          retention-days: 14

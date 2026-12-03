@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — Phase 1 v0.2
+# CDO Competition Benchmark — standard interface draft v0.3
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -32,11 +32,16 @@ Check Actions and download the cdo-phase1-v02-validation artifact. The authorita
 
 The pipeline fetches the exact upstream version, prepares an isolated patched copy, audits data, builds native binaries, and runs the test suite. The original checkout is never changed. Use --profile full for all 28 cases. Reports contain logs, JSON and CSV metrics, actual node FE counts, final node solutions, and independent score checks.
 
+## Standard competition interface (draft v0.3)
+
+The phase 1 native regression passed on GitHub Actions (18/18 runs). The next stage is algorithm-independent interfaces, not adding another hard-coded baseline. See [interface specification](docs/INTERFACE_SPEC.md). The new generic CLI is `python3 tools/competition.py` with `catalog`, `build`, `test`, and `evaluate` commands. The two sample submission manifests and a shared test plan exercise the interface without MASOIE assumptions. See the `CDO standard interface validation` workflow for verification; do not claim a pass before its acceptance checks finish.
+
 ## Remaining stages
 
-1. Real OpenMPI acceptance on original cases.
-2. Obtain and verify CCSA-DES implementation and integrate the second baseline.
-3. Private Codabench ingestion/scoring prototype and official worker limits.
-4. Formal tests and hidden problem design only after prior gates pass.
+1. Verify algorithm-independent dataset, submission, test and evaluation interfaces.
+2. Isolate untrusted agents behind a transport-neutral, local-only API and validate accounting.
+3. Integrate MASOIE and CCSA-DES as clients of the same standard interfaces.
+4. Private Codabench ingestion/scoring prototype and official worker limits.
+5. Formal evaluation rules and hidden problem design only after prior gates pass.
 
 This trusted-baseline framework is not yet secure against adversarial submissions. Separate hidden objective data and enforce local evaluation and neighbor communication outside participant code before publishing a public contest.
