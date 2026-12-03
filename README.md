@@ -1,2 +1,42 @@
-# cdo-competition-benchmark
-Distributed Consensus Black-Box Optimization Competition Benchmark
+# CDO Competition Benchmark — Phase 1 v0.2
+
+Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
+
+## Provenance and scope
+
+- Upstream: https://github.com/iamrice/Proposal-for-Competition-on-Black-box-Consensus-based-Distributed-Optimization
+- Pinned commit: 35d670dcbdeaeacb41d1a8df3ad111d591eb294e
+- Existing cases: F1–F28, all 100-dimensional, with 20, 40, or 81 agents. F29–F36 are not present in the pinned configuration.
+- Original matrices, BaseFunction.h and LLSO header are fetched and verified against Git blob hashes. No new problems are generated. The only configuration correction is F11: schewefel → schwefel.
+- MASOIE is adapted from Chen et al., IEEE TEVC, DOI 10.1109/TEVC.2024.3380436. The 300-individual population, LLSO search, adaptive interval and external learning formula are retained; MPI request lifetime and neighbor retirement are repaired. Pairwise complete exchanges can differ from the original asynchronous execution schedule.
+
+## Evaluation rules
+
+- Preserve the upstream mean local objective at the average node solution, and mean Euclidean distance to that solution as disagreement.
+- Each algorithm send to one neighbor costs 1 + number of individuals sent. Receives are not counted again; engineering-only control handshakes are audited separately. A 300-individual population message costs 301.
+- Soft FE budget: complete the current iteration, then check the original stopping conditions. Default 3,000,000 FEs/node; actual FEs and overshoot are recorded. The 6,000 FE setting is for engineering validation only.
+- Natural stopping remains enabled by default. Budget-only mode is optional.
+- Original 81-node mixing matrix is retained despite not being doubly stochastic.
+
+## Native GitHub Actions verification
+
+The workflow CDO native MPI validation runs on GitHub-hosted Ubuntu 24.04, triggered by changes to source, tools, native tests, or the workflow on main, or manually. No self-hosted cluster is required. It checks all 28 original cases at five points each, runs negative rank-count and MPI communication/retirement probes, validates the soft-budget regression, runs F1/F9/F17/F25/F11 at two seeds, and repeats a case with the same seed to check reproducibility.
+
+Check Actions and download the cdo-phase1-v02-validation artifact. The authoritative gate is work/reports/validation/summary.json: phase1_acceptance_pass must be true. Until it passes, native MPI compatibility is unverified. Even a pass is engineering acceptance, not formal scientific performance validation.
+
+## Run locally (Linux / WSL2)
+
+    sudo apt-get update
+    sudo apt-get install -y g++ git openmpi-bin libopenmpi-dev libeigen3-dev python3 python3-numpy
+    bash run_phase1.sh --profile representative --max-fes 6000 --repeats 2 --timeout 900
+
+The pipeline fetches the exact upstream version, prepares an isolated patched copy, audits data, builds native binaries, and runs the test suite. The original checkout is never changed. Use --profile full for all 28 cases. Reports contain logs, JSON and CSV metrics, actual node FE counts, final node solutions, and independent score checks.
+
+## Remaining stages
+
+1. Real OpenMPI acceptance on original cases.
+2. Obtain and verify CCSA-DES implementation and integrate the second baseline.
+3. Private Codabench ingestion/scoring prototype and official worker limits.
+4. Formal tests and hidden problem design only after prior gates pass.
+
+This trusted-baseline framework is not yet secure against adversarial submissions. Separate hidden objective data and enforce local evaluation and neighbor communication outside participant code before publishing a public contest.

@@ -1,0 +1,88 @@
+name: CDO native MPI validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'overlay/**'
+      - 'tools/**'
+      - 'native_tests/**'
+      - '.github/workflows/native-validation.yml'
+      - 'requirements.txt'
+      - 'run_phase1.sh'
+permissions:
+  contents: read
+jobs:
+  native-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+      NUMEXPR_NUM_THREADS: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install OpenMPI, Eigen and NumPy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ openmpi-bin libopenmpi-dev libeigen3-dev python3-numpy
+      - name: Record actual hosted runner resources
+        run: |
+          mkdir -p work/reports
+          {
+            echo "CPU count: $(nproc)"
+            lscpu
+            free -h
+            df -h .
+            mpirun --version
+            g++ --version
+            python3 --version
+          } | tee work/reports/runner_environment.txt
+      - name: Verify pinned source and prepare isolated patch
+        run: python3 tools/prepare.py 2>&1 | tee work/reports/prepare.log
+      - name: Validate original benchmark data
+        run: python3 tools/audit.py 2>&1 | tee work/reports/data_audit.log
+      - name: Compile native MPI MASOIE
+        run: python3 tools/build.py 2>&1 | tee work/reports/build.log
+      - name: Run original-case engineering acceptance suite
+        timeout-minutes: 35
+        run: python3 tools/run_validation.py --profile representative --max-fes 6000 --repeats 2 --timeout 240 2>&1 | tee work/reports/native_validation.log
+      - name: Enforce phase 1 acceptance gate
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r = json.loads(Path('work/reports/validation/summary.json').read_text())
+          if r.get('phase1_acceptance_pass') is not True:
+              raise SystemExit('Phase 1 acceptance failed; inspect artifacts')
+          PY
+      - name: Summarize validation status
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p=Path('work/reports/validation/summary.json')
+          r=json.loads(p.read_text()) if p.exists() else {}
+          gate=r.get('phase1_acceptance_pass') is True
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
+              f.write('# Native MPI acceptance\n\n')
+              f.write(f"- Phase 1 acceptance: **{'PASS' if gate else 'NOT PASSED'}**\n")
+              f.write(f"- Successful runs: {r.get('passed_runs', 'N/A')} / {r.get('total_runs', 'N/A')}\n")
+              f.write('- Cases: F1, F9, F17, F25, F11\n- Budget: 6000 FEs/node, complete iteration (soft)\n- Communication: sends + individuals\n')
+              f.write('- This is engineering validation, not a formal performance comparison.\n')
+              if not gate: f.write('- Inspect the job logs and downloadable reports.\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cdo-phase1-v02-validation
+          path: work/reports/
+          if-no-files-found: warn
+          retention-days: 14
