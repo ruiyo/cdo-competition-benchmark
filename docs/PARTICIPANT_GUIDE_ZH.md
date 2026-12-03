@@ -1,0 +1,71 @@
+# CDO 参赛者技术手册（中文快速入门）
+
+版本：V0.4 开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
+[Participant Technical Guide](PARTICIPANT_GUIDE.md)。
+
+## 参赛任务
+
+各节点仅能访问自身黑盒目标函数，且只能与邻居通信。参赛者自主设计搜索、
+学习、参数调整和共识策略，不固定种群规模、搜索算子或迭代方式。
+原有公开数据用于开发测试，不是隐藏测试集。
+
+## 提交结构
+
+    submission/
+      submission.json
+      agent.py
+      其他 Python 模块及允许的本地文件
+
+submission.json 包含 schema=cdo.submission.v1、api=cdo.agent.jsonl.v1、
+algorithm_id、language=python、entrypoint=agent.py。
+当前隔离运行环境支持 Python 3.12 标准库；C++/MPI 仍为可信开发接口。
+请不要在提交包中包含自定义评测器、Dockerfile、启动脚本或外部依赖安装命令。
+
+## 最简算法
+
+    import random
+    from cdo_agent import Agent, log
+
+    a = Agent()
+    rng = random.Random(a.seed)
+    best = None
+    best_f = float("inf")
+    while not a.budget_reached:
+        xs = [[rng.uniform(a.lower_bound, a.upper_bound)
+               for _ in range(a.dimension)] for _ in range(7)]
+        for x, f in zip(xs, a.evaluate_batch(xs)):
+            if f < best_f:
+                best, best_f = x, f
+    log(a.fes)
+    a.finish(best)
+
+节点 ID、邻居 ID 和对应权重由服务端提供；evaluate/evaluate_batch
+只评价本节点目标。send_vectors(peer, vectors, tag) 发送 D 维向量批，
+send_scalar(peer, value, tag) 发送单个标量；receive 和 poll 分别为阻塞和
+非阻塞接收。闭合状态和退休节点处理规则见英文技术手册。
+标准输出只能用于协议，日志使用 log 或 stderr。
+
+## 评价规则
+
+目标值为各节点最终解均值处的局部目标平均值；共识误差为各最终解到均值的
+平均欧氏距离；通信成本为各节点发送次数与所发送向量数之和的平均值。
+单次向一个邻居发送300个体计301。接收不重复计费。服务端记录全部计数。
+FE 预算保持软限制：完整迭代后判断终止，不截断最后一轮。
+正式竞赛的共识阈值、跨实例归一化、排序和超限公平规则尚未确定。
+
+## 本地验证
+
+从项目根目录执行：
+
+    python3 tools/prepare.py
+    python3 tools/audit.py
+    python3 tools/competition.py catalog
+    python3 tools/rpc_competition.py --submission examples/rpc_neighbor_search --plan test_plans/rpc_interface_acceptance.json --output work/debug --backend process
+
+process 后端只适合可信开发。隔离测试：
+
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.4 .
+    python3 tools/rpc_competition.py --submission examples/rpc_neighbor_search --plan test_plans/rpc_docker_acceptance.json --output work/isolated
+
+使用新的空结果目录。输出 summary.json、runs.csv、每次运行的评价 JSON、
+最终节点解和日志。该开发版测试不代表正式性能排名。

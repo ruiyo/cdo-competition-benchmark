@@ -5,7 +5,9 @@ Participant code receives per-node metadata through Framework, not this provider
 """
 from __future__ import annotations
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, TYPE_CHECKING
+if TYPE_CHECKING:
+    from agent_protocol import LocalOracle
 from audit import Reference, require
 from common import FIXED_CASES, UPSTREAM_REF, verify_manifest
 
@@ -18,6 +20,7 @@ class DatasetProvider(Protocol):
     def case_info(self, case: str) -> dict: ...
     def public_catalog(self) -> dict: ...
     def score_solutions(self, case: str, x) -> dict: ...
+    def create_local_oracle(self, case: str) -> LocalOracle: ...
 
 class Legacy2025Dataset:
     def __init__(self, root: Path):
@@ -39,3 +42,7 @@ class Legacy2025Dataset:
 
     def score_solutions(self, case: str, x) -> dict:
         return self.reference.score_solutions(case, x)
+
+    def create_local_oracle(self, case: str):
+        from agent_protocol import LegacyLocalOracle
+        return LegacyLocalOracle(self,case)

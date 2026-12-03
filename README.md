@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — standard interface draft v0.3
+# CDO Competition Benchmark — isolated agent prototype v0.4
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -35,6 +35,10 @@ The pipeline fetches the exact upstream version, prepares an isolated patched co
 ## Standard competition interface (draft v0.3)
 
 The phase 1 native regression passed on GitHub Actions (18/18 runs). The next stage is algorithm-independent interfaces, not adding another hard-coded baseline. See [interface specification](docs/INTERFACE_SPEC.md). The new generic CLI is `python3 tools/competition.py` with `catalog`, `build`, `test`, and `evaluate` commands. The two sample submission manifests and a shared test plan exercise the interface without MASOIE assumptions. See the `CDO standard interface validation` workflow for verification; do not claim a pass before its acceptance checks finish.
+
+## Isolated agent prototype (v0.4)
+
+The v0.3 standard interface and native regression passed on GitHub Actions. V0.4 adds an organizer-owned JSONL oracle/message broker, Python SDK and per-node Docker backend. Read the [Participant Technical Guide](docs/PARTICIPANT_GUIDE.md) ([中文快速入门](docs/PARTICIPANT_GUIDE_ZH.md)) before writing an agent. This is a development contract, not a released contest. The explicit process backend is trusted-only. The Docker backend is a limited prototype and requires additional security and resource review before public submissions. Consult the isolated-agent Actions acceptance report for actual verification.
 
 ## Remaining stages
 

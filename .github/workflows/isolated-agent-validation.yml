@@ -1,0 +1,117 @@
+name: CDO isolated agent protocol validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/agent_protocol.py'
+      - 'tools/rpc_competition.py'
+      - 'tools/standard_*.py'
+      - 'sdk/**'
+      - 'docker/**'
+      - 'tests/rpc_*/**'
+      - 'tests/rpc_protocol_test.py'
+      - 'tests/native_local_oracle.cpp'
+      - 'examples/rpc_*/**'
+      - 'test_plans/rpc_*.json'
+      - '.github/workflows/isolated-agent-validation.yml'
+permissions:
+  contents: read
+jobs:
+  protocol-validation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      MKL_NUM_THREADS: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install trusted evaluator dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++ python3-numpy
+      - name: Prepare unchanged original data
+        shell: bash
+        run: |
+          python3 tools/prepare.py
+          python3 tools/audit.py
+          mkdir -p work/rpc-reports work/patched/native_tests
+          cp tests/native_local_oracle.cpp work/patched/native_tests/
+          g++ -std=c++11 -O2 work/patched/native_tests/native_local_oracle.cpp work/patched/Benchmarks/Benchmarks.cpp -o work/native_local_oracle
+          CDO_BENCHMARK_DIR="$PWD/work/patched/Benchmarks" work/native_local_oracle > work/rpc-reports/native_local_values.csv
+      - name: Verify protocol rules and local oracle against C++
+        shell: bash
+        run: python3 tests/rpc_protocol_test.py --native-csv work/rpc-reports/native_local_values.csv --dataset work/patched/Benchmarks | tee work/rpc-reports/protocol.log
+      - name: Test two algorithms across 20 original-case runs
+        shell: bash
+        run: |
+          python3 tools/rpc_competition.py --submission examples/rpc_independent_search --plan test_plans/rpc_interface_acceptance.json --output work/rpc-reports/independent --backend process
+          python3 tools/rpc_competition.py --submission examples/rpc_neighbor_search --plan test_plans/rpc_interface_acceptance.json --output work/rpc-reports/neighbor --backend process
+      - name: Reject forbidden non-neighbor request
+        shell: bash
+        run: |
+          if python3 tools/rpc_competition.py --submission tests/rpc_forbidden --plan test_plans/rpc_docker_acceptance.json --output work/rpc-reports/forbidden --backend process; then
+            echo 'Forbidden communication unexpectedly passed'; exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          x=json.loads(Path('work/rpc-reports/forbidden/F1_2026.evaluation.json').read_text())
+          assert x['status']=='fail' and 'Non-neighbor access rejected' in x['error'],x
+          print('FORBIDDEN_REQUEST_REJECTED')
+          PY
+      - name: Build organizer-controlled isolated agent image
+        shell: bash
+        run: |
+          docker version
+          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.4 .
+          docker image inspect cdo-agent-python:0.4 > work/rpc-reports/image.json
+      - name: Run actual 20-node Docker isolation probe
+        shell: bash
+        run: |
+          printf 'organizer-only canary\n' > /tmp/cdo-organizer-secret.txt
+          python3 tools/rpc_competition.py --submission tests/rpc_isolation_probe --plan test_plans/rpc_docker_acceptance.json --output work/rpc-reports/isolation
+          rm -f /tmp/cdo-organizer-secret.txt
+      - name: Run neighbor algorithm in isolated Docker containers
+        shell: bash
+        run: python3 tools/rpc_competition.py --submission examples/rpc_neighbor_search --plan test_plans/rpc_docker_acceptance.json --output work/rpc-reports/docker_neighbor
+      - name: Enforce acceptance and accounting
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('work/rpc-reports')
+          def load(name): return json.loads((root/name).read_text())
+          for name,count,fes in [('independent',10,42),('neighbor',10,40),('docker_neighbor',1,40),('isolation',1,1)]:
+              s=load(name+'/summary.json')
+              assert s['status']=='pass' and s['passed_runs']==s['total_runs']==count,s
+              assert s['backend']==('docker' if name in ('docker_neighbor','isolation') else 'process')
+              for r in load(name+'/runs.json'):
+                  assert r['status']=='pass' and all(x==fes for x in r['fes_per_node']),r
+                  e=r['communication_events_total'];p=r['communicated_population_total'];c=r['communication_cost_total']
+                  if name=='independent': assert e==p==c==0
+                  elif name=='isolation': assert e>0 and p==0 and c==e
+                  else: assert e>0 and p==e and c==2*e
+          logs=list((root/'isolation/F1_2026.logs').glob('node_*.stderr.log'))
+          assert len(logs)==20
+          print('RPC_ACCEPTANCE_PASS: 20 trusted-process runs, 2 Docker runs, forbidden request rejected')
+          (root/'acceptance.json').write_text(json.dumps({'status':'pass','process_runs':20,'docker_runs':2,'forbidden_request_rejected':True,'native_local_oracle_comparison':True,'public_security_certified':False},indent=2)+'\n')
+          PY
+          test -z "$(docker ps -aq --filter name=cdo-)"
+      - name: Clean any leftover prototype containers
+        if: always()
+        shell: bash
+        run: |
+          docker ps -aq --filter name=cdo- | xargs -r docker rm -f || true
+          rm -f /tmp/cdo-organizer-secret.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cdo-isolated-agent-validation
+          path: work/rpc-reports/
+          if-no-files-found: warn
+          retention-days: 14

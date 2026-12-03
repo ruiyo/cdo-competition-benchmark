@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Service-side protocol negative/positive checks and native oracle comparison."""
+from __future__ import annotations
+import argparse
+import asyncio
+import csv
+import math
+import sys
+from pathlib import Path
+import numpy as np
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
+from agent_protocol import Session, LegacyLocalOracle, API
+from standard_dataset import Legacy2025Dataset
+
+class FakeOracle:
+    n=4
+    d=2
+    W=np.array([[.5,.5,0,0],[.5,0,.5,0],[0,.5,0,.5],[0,0,.5,.5]])
+    bounds=(-10,10)
+    def neighbor_weights(self,i):
+        return {j:float(self.W[i,j]) for j in range(self.n) if j!=i and self.W[i,j]>0}
+    def evaluate(self,i,points):
+        return [sum(x)+i for x in points]
+
+async def protocol():
+    s=Session(FakeOracle(),2026,3,'natural')
+    async def call(i,op,**kw):
+        return await s.request(i,{'id':1,'op':op,**kw},128)
+    async def reject(i,op,**kw):
+        try: await call(i,op,**kw)
+        except ValueError: return
+        raise AssertionError('Forbidden operation accepted: '+op)
+    for i in range(4):
+        m=await call(i,'hello')
+        assert m['api']==API and m['node_id']==i and m['seed']!=0
+        assert not {'case','global_topology','objective','rotation','shift'} & set(m)
+    await reject(0,'hello')
+    await reject(0,'evaluate',points=[[0,0]],node_id=1)
+    await reject(0,'global_evaluate',points=[[0,0]])
+    await reject(0,'evaluate',points=[[0,0,0]])
+    await reject(0,'evaluate',points=[[0,float('nan')]])
+    await reject(0,'evaluate',points=[[0,11]])
+    await reject(0,'send_vectors',peer=2,tag=0,vectors=[[1,2]])
+    await reject(0,'send_vectors',peer=1,tag=0,vectors=[[1,2]],population_count=0)
+    await reject(0,'send_scalar',peer=1,tag=0,value=1,sender=3)
+    await reject(0,'receive',peer=2,tag=0,block=False)
+    await reject(0,'finish',x=[0,0])
+    assert s.fes==[0]*4 and s.events==[0]*4
+    r=await call(0,'evaluate',points=[[1,2],[3,4],[0,0],[1,1]])
+    assert r['values']==[3,7,0,2] and r['fes']==4 and r['budget_reached']
+    r=await call(0,'send_vectors',peer=1,tag=42,vectors=[[1,2],[3,4]])
+    assert r['sent_events']==1 and r['sent_individuals']==2
+    await call(0,'send_scalar',peer=1,tag=43,value=5)
+    assert (await call(1,'receive',peer=0,tag=99,block=False))['message'] is None
+    r=await call(1,'receive',peer=0,tag=42,block=True)
+    assert r['message']['sender']==0 and len(r['message']['vectors'])==2
+    r=await call(1,'receive',peer=0,tag=43,block=True)
+    assert r['message']['kind']=='scalar' and r['message']['value']==5
+    assert s.events[0]==2 and s.population[0]==2
+    pending=asyncio.create_task(call(1,'receive',peer=0,tag=99,block=True))
+    await asyncio.sleep(0)
+    assert not pending.done()
+    await call(0,'finish',x=[0,0])
+    assert (await asyncio.wait_for(pending,1))=={'message':None,'closed':True}
+    assert not (await call(1,'send_scalar',peer=0,tag=2,value=1))['delivered']
+    await reject(0,'status')
+    b=Session(FakeOracle(),2026,3,'budget')
+    await b.request(0,{'id':1,'op':'hello'},100)
+    await b.request(0,{'id':2,'op':'evaluate','points':[[0,0]]},100)
+    try: await b.request(0,{'id':3,'op':'finish','x':[0,0]},100)
+    except ValueError: pass
+    else: raise AssertionError('Budget early stop accepted')
+    print('PROTOCOL_PASS: identity, locality, validation, accounting, asynchronous retirement, soft budget')
+
+def native_check(dataset,file):
+    cache={};error=0;count=0
+    with file.open() as f:
+        for case,k,node,actual in csv.reader(f):
+            k,node,actual=int(k),int(node),float(actual)
+            if case not in cache: cache[case]=LegacyLocalOracle(dataset,case)
+            o=cache[case]
+            x=[0.0]*o.d if k==0 else [80*math.sin(j*1.23+.3) for j in range(o.d)] if k==1 else [o.bounds[0]]*o.d
+            got=o.evaluate(node,[x])[0]
+            rel=abs(actual-got)/max(1.0,abs(actual))
+            error=max(error,rel);count+=1
+            assert rel<1e-8,(case,k,node,actual,got)
+    assert count==(20+40+81+40+40)*3,count
+    print(f'NATIVE_LOCAL_ORACLE_PASS: {count} evaluations, max relative error {error:.3e}')
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser();p.add_argument('--native-csv',type=Path);p.add_argument('--dataset',type=Path)
+    a=p.parse_args();asyncio.run(protocol())
+    if a.native_csv: native_check(Legacy2025Dataset(a.dataset),a.native_csv)

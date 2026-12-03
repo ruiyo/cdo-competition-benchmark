@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Organizer runner for isolated, independently executing JSONL agent nodes.
+
+Docker is the default. The explicit process backend is ONLY for trusted local
+development: it does not provide filesystem or process isolation.
+"""
+from __future__ import annotations
+import argparse
+import asyncio
+import csv
+import json
+import math
+import os
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from pathlib import Path
+import numpy as np
+from common import ROOT, DEFAULT_WORK, write_json
+from competition import load_plan, evaluate, read_json
+from standard_dataset import Legacy2025Dataset
+from agent_protocol import API, MAX_FRAME, Session, require
+
+IMAGE = 'cdo-agent-python:0.4'
+MAX_SUBMISSION_BYTES = 32 * 1024 * 1024
+MAX_LOG_BYTES = 65536
+
+def load_submission(directory):
+    root=Path(directory).resolve()
+    require(root.is_dir(), 'Submission directory missing')
+    s=read_json(root/'submission.json')
+    require(set(s)=={'schema','api','algorithm_id','language','entrypoint'},'Unexpected submission manifest fields')
+    require(s['schema']=='cdo.submission.v1' and s['api']==API and s['language']=='python','Unsupported submission runtime')
+    require(isinstance(s['algorithm_id'],str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}',s['algorithm_id']),'Invalid algorithm_id')
+    entry=s['entrypoint']
+    require(isinstance(entry,str) and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*\.py',entry),'Entrypoint must be a root-level .py file')
+    require((root/entry).is_file(),'Entrypoint not found')
+    return root,s
+
+def stage_submission(root,target):
+    """Copy only regular files and directories; no symlinks, devices or sockets."""
+    total=0; count=0
+    target.mkdir(mode=0o755)
+    for p in sorted(root.rglob('*')):
+        rel=p.relative_to(root)
+        mode=p.lstat().st_mode
+        require(not stat.S_ISLNK(mode),'Submission symlinks are prohibited')
+        dst=target/rel
+        if stat.S_ISDIR(mode):
+            dst.mkdir(mode=0o755,exist_ok=True)
+        else:
+            require(stat.S_ISREG(mode),'Non-regular submission file')
+            count+=1;total+=p.stat().st_size
+            require(total<=MAX_SUBMISSION_BYTES and count<=2048,'Submission exceeds staging limits')
+            dst.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(p,dst);dst.chmod(0o644)
+    target.chmod(0o755)
+
+def command(backend,stage,entry,name):
+    if backend=='docker':
+        return ['docker','run','--rm','-i','--name',name,
+                '--network','none','--ipc','private','--read-only',
+                '--cap-drop','ALL','--security-opt','no-new-privileges',
+                '--user','65534:65534','--pids-limit','32',
+                '--memory','128m','--memory-swap','128m',
+                '--cpus','1','--ulimit','nofile=64:64',
+                '--tmpfs','/tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777',
+                '--mount',f'type=bind,src={stage},dst=/submission,readonly',
+                '--workdir','/submission','--entrypoint','python3',IMAGE,
+                '-B','-u','/submission/'+entry]
+    return [sys.executable,'-B','-u',str(stage/entry)]
+
+def child_env():
+    # This is hygiene, not isolation; process mode can still read host files.
+    return {'PATH':os.environ.get('PATH','/usr/bin:/bin'),'LANG':'C.UTF-8',
+            'HOME':'/tmp','PYTHONPATH':str(ROOT/'sdk/python'),
+            'PYTHONDONTWRITEBYTECODE':'1','PYTHONUNBUFFERED':'1'}
+
+def reject_constant(x):
+    raise ValueError('Invalid JSON constant: '+x)
+
+def unique_keys(pairs):
+    d={}
+    for k,v in pairs:
+        require(k not in d,'Duplicate JSON key')
+        d[k]=v
+    return d
+
+async def drain_stderr(stream,path):
+    kept=0
+    with path.open('wb') as f:
+        while True:
+            data=await stream.read(8192)
+            if not data: break
+            if kept<MAX_LOG_BYTES:
+                data=data[:MAX_LOG_BYTES-kept];f.write(data);kept+=len(data)
+
+async def serve(proc,node,session,log_path):
+    stderr=asyncio.create_task(drain_stderr(proc.stderr,log_path))
+    expected_id=1
+    try:
+        while True:
+            line=await proc.stdout.readline()
+            if not line: break
+            require(len(line)<=MAX_FRAME and line.endswith(b'\n'),'Oversized or incomplete protocol frame')
+            req=json.loads(line,parse_constant=reject_constant,object_pairs_hook=unique_keys)
+            require(isinstance(req,dict) and type(req.get('id')) is int and req['id']==expected_id,
+                    'Requests must have sequential integer ids starting at 1')
+            expected_id+=1
+            try:
+                result=await session.request(node,req,len(line))
+                response={'id':req['id'],'ok':True,'result':result}
+            except ValueError as e:
+                # A malformed or forbidden request fails the entire run. No
+                # successful score can be produced after a protocol violation.
+                proc.stdin.write((json.dumps({'id':req['id'],'ok':False,'error':str(e)})+'\n').encode())
+                await proc.stdin.drain()
+                raise
+            encoded=(json.dumps(response,allow_nan=False,separators=(',',':'))+'\n').encode()
+            require(len(encoded)<=MAX_FRAME,'Response exceeds frame limit')
+            proc.stdin.write(encoded);await proc.stdin.drain()
+        rc=await proc.wait()
+        require(rc==0,f'Agent {node} exited with code {rc}')
+        require(session.final[node] is not None,f'Agent {node} exited without submitting a solution')
+    finally:
+        if proc.stdin:
+            proc.stdin.close()
+        if not stderr.done():
+            stderr.cancel()
+        await asyncio.gather(stderr,return_exceptions=True)
+
+async def clean(procs,names,backend):
+    for proc in procs:
+        if proc.returncode is None:
+            try: os.killpg(proc.pid,signal.SIGKILL)
+            except ProcessLookupError: pass
+    if backend=='docker' and names:
+        # Docker CLI cancellation alone is not sufficient to kill containers.
+        def remove():
+            subprocess.run(['docker','rm','-f',*names],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30,check=False)
+        try: await asyncio.to_thread(remove)
+        except (OSError,subprocess.TimeoutExpired): pass
+    if procs:
+        try: await asyncio.wait_for(asyncio.gather(*(p.wait() for p in procs),return_exceptions=True),timeout=10)
+        except asyncio.TimeoutError: pass
+
+async def execute(session,stage,entry,backend,logdir,timeout):
+    procs=[];names=[];tasks=[]
+    token='cdo-'+uuid.uuid4().hex[:16]
+    logdir.mkdir(parents=True,exist_ok=True)
+    async def run():
+        for node in range(session.n):
+            name=f'{token}-{node}'
+            if backend=='docker': names.append(name)
+            p=await asyncio.create_subprocess_exec(*command(backend,stage,entry,name),
+                  stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
+                  stderr=asyncio.subprocess.PIPE,limit=MAX_FRAME+1,cwd=stage,
+                  env=child_env() if backend=='process' else None,start_new_session=True)
+            procs.append(p)
+            tasks.append(asyncio.create_task(serve(p,node,session,logdir/f'node_{node:03d}.stderr.log')))
+        await asyncio.gather(*tasks)
+    try:
+        await asyncio.wait_for(run(),timeout=timeout)
+    finally:
+        for t in tasks:
+            if not t.done(): t.cancel()
+        await asyncio.gather(*tasks,return_exceptions=True)
+        await clean(procs,names,backend)
+
+def make_record(dataset,case,seed,plan,session,seconds,solutions):
+    n=session.n; x=np.asarray(session.final,dtype=np.float64)
+    np.savetxt(solutions,x,delimiter=',',fmt='%.17g')
+    # The organizer, not the submitted code, computes scores and counters.
+    scores=dataset.score_solutions(case,x)
+    over=[max(0,v-session.budget) for v in session.fes]
+    costs=[e+p for e,p in zip(session.events,session.population)]
+    return {'schema':2,'status':'ok','problem':case,'seed':seed,'nodes':n,
+            'dimension':session.d,'max_fes':session.budget,'termination':plan['termination'],
+            **scores,'elapsed_seconds':seconds,
+            'fes_per_node':session.fes,'fes_total':sum(session.fes),
+            'fes_min':min(session.fes),'fes_max':max(session.fes),
+            'fes_overrun_per_node':over,'fes_overrun_total':sum(over),'fes_overrun_max':max(over),
+            'events_per_node':session.events,'communication_events_total':sum(session.events),
+            'population_per_node':session.population,'communicated_population_total':sum(session.population),
+            'cost_per_node':costs,'communication_cost_total':sum(costs),'communication_cost_mean':sum(costs)/n,
+            'control_messages_per_node':[0]*n,'control_messages_total':0}
+
+def test(args):
+    root,submission=load_submission(args.submission)
+    dataset=Legacy2025Dataset(args.work.resolve()/'patched/Benchmarks')
+    plan=load_plan(args.plan,dataset)
+    out=args.output.resolve()
+    require(not out.exists() or (out.is_dir() and not any(out.iterdir())),'Use a new empty report directory')
+    # Avoid recursively copying the report or the organizer's work directory.
+    require(out!=root and root not in out.parents,'Reports must be outside submission')
+    require(args.work.resolve()!=root and root not in args.work.resolve().parents,'Organizer work must be outside submission')
+    out.mkdir(parents=True,exist_ok=True)
+    trust='docker_isolated_prototype' if args.backend=='docker' else 'trusted_process_development_only'
+    write_json(out/'summary.json',{'status':'running','trust_model':trust})
+    rows=[]
+    try:
+        if args.backend=='docker':
+            require(shutil.which('docker'),'Docker is required (no automatic fallback)')
+            subprocess.run(['docker','image','inspect',IMAGE],stdout=subprocess.DEVNULL,check=True,timeout=30)
+        write_json(out/'dataset.json',dataset.public_catalog())
+        write_json(out/'test_plan.json',plan)
+        write_json(out/'submission.json',submission)
+        with tempfile.TemporaryDirectory(prefix='cdo-submission-') as tmp:
+            stage=Path(tmp)/'submission'
+            stage_submission(root,stage)
+            for case in plan['cases']:
+                for seed in plan['seeds']:
+                    stem=f'{case}_{seed}'
+                    entry={'algorithm_id':submission['algorithm_id'],'case':case,'seed':seed,'status':'fail'}
+                    try:
+                        session=Session(dataset.create_local_oracle(case),seed,plan['max_fes_per_node'],plan['termination'])
+                        start=time.monotonic()
+                        asyncio.run(execute(session,stage,submission['entrypoint'],args.backend,out/(stem+'.logs'),plan['timeout_seconds']))
+                        record=make_record(dataset,case,seed,plan,session,time.monotonic()-start,out/(stem+'.csv'))
+                        write_json(out/(stem+'.native.json'),record)
+                        entry.update(evaluate(dataset,plan,case,seed,record,out/(stem+'.csv')))
+                        entry['trust_model']=trust
+                    except asyncio.TimeoutError:
+                        entry['error']='TIMEOUT'
+                    except Exception as e:
+                        entry['error']=str(e) or type(e).__name__
+                    write_json(out/(stem+'.evaluation.json'),entry)
+                    rows.append(entry)
+                    print(entry['status'].upper(),submission['algorithm_id'],stem,entry.get('error',entry.get('metrics')),flush=True)
+        write_json(out/'runs.json',rows)
+        fields=['algorithm_id','case','seed','status','fitness','disagreement','communication_cost_mean','communication_cost_total','fes_total','fes_overrun_max','elapsed_seconds','error']
+        with (out/'runs.csv').open('w',newline='',encoding='utf-8') as f:
+            writer=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore');writer.writeheader()
+            for r in rows: writer.writerow({**r,**r.get('metrics',{})})
+        count=sum(r['status']=='pass' for r in rows)
+        ok=count==len(plan['cases'])*len(plan['seeds'])
+        write_json(out/'summary.json',{'schema':'cdo.evaluation.v1','status':'pass' if ok else 'fail',
+                   'algorithm_id':submission['algorithm_id'],'dataset':dataset.identity,
+                   'backend':args.backend,'trust_model':trust,'passed_runs':count,'total_runs':len(rows),
+                   'scientific_performance_validated':False})
+        return 0 if ok else 1
+    except Exception as e:
+        write_json(out/'summary.json',{'status':'fail','error':str(e),'trust_model':trust})
+        raise
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--work',type=Path,default=DEFAULT_WORK)
+    p.add_argument('--submission',type=Path,required=True)
+    p.add_argument('--plan',type=Path,required=True)
+    p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--backend',choices=('docker','process'),default='docker')
+    return test(p.parse_args())
+
+if __name__=='__main__': raise SystemExit(main())

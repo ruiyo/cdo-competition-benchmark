@@ -1,0 +1,198 @@
+"""Organizer-owned, transport-neutral JSONL agent protocol, version 1.
+
+The process pipe assigns node identity. No participant-supplied FE, population
+count, sender identity, final score, topology, or global oracle is accepted.
+"""
+from __future__ import annotations
+import asyncio
+import math
+import json
+from typing import Protocol
+from collections import deque
+import numpy as np
+
+API = 'cdo.agent.jsonl.v1'
+MAX_FRAME = 2 * 1024 * 1024
+MAX_BATCH = 2048
+MAX_QUEUE_MESSAGES = 256
+MAX_QUEUE_BYTES = 4 * 1024 * 1024
+MAX_TOTAL_QUEUE_BYTES = 32 * 1024 * 1024
+MAX_FES_COUNTER = 2**31 - 1
+
+def require(ok, msg):
+    if not ok:
+        raise ValueError(msg)
+
+def seed_for(seed, rank):
+    mask = 2**64 - 1
+    x = (seed + 0x9e3779b97f4a7c15 * (rank + 1)) & mask
+    x = ((x ^ (x >> 30)) * 0xbf58476d1ce4e5b9) & mask
+    x = ((x ^ (x >> 27)) * 0x94d049bb133111eb) & mask
+    return x ^ (x >> 31)
+
+def number(x):
+    require(type(x) in (int, float), 'Expected a finite JSON number')
+    try:
+        f = float(x)
+    except (OverflowError, ValueError):
+        raise ValueError('Expected a finite JSON number') from None
+    require(math.isfinite(f), 'Expected a finite JSON number')
+    return f
+
+def tag_value(x):
+    require(type(x) is int and 0 <= x <= 2**31-1, 'Tag must be a nonnegative int32')
+    return x
+
+def vector(x, d, bounds=None):
+    require(isinstance(x, list) and len(x) == d, 'Invalid vector dimension')
+    v = [number(t) for t in x]
+    if bounds:
+        require(all(bounds[0] <= t <= bounds[1] for t in v), 'Vector outside search bounds')
+    return v
+
+class LocalOracle(Protocol):
+    n: int
+    d: int
+    bounds: tuple[float,float]
+    def neighbor_weights(self, node: int) -> dict[int,float]: ...
+    def evaluate(self, node: int, points: list[list[float]]) -> list[float]: ...
+
+class LegacyLocalOracle:
+    """Trusted adapter for the unchanged 2025 objective definitions."""
+    def __init__(self, dataset, case):
+        self.reference = dataset.reference
+        self.config, self.A, self.W, self.R, self.shift = self.reference.data(case)
+        self.n = self.config['node_num']
+        self.d = self.config['dimension']
+        self.bounds = (self.config['lower_bound'], self.config['upper_bound'])
+        self.kinds = self.config['base_function'] if self.config['heterogeneous'] else [self.config['base_function']]
+
+    def neighbor_weights(self, node):
+        return {j:float(self.W[node,j]) for j in range(self.n) if j!=node and self.W[node,j]>0}
+
+    def evaluate(self, node, points):
+        # The original function may mutate z before its local conflict term.
+        z = (np.asarray(points, dtype=np.float64) - self.shift) @ self.R.T
+        values = []
+        for row in z:
+            base, transformed = self.reference.base(self.kinds[node % len(self.kinds)], row)
+            value = float(base + self.config['weight'] * np.dot(self.A[node], transformed))
+            require(math.isfinite(value), 'Non-finite oracle value')
+            values.append(value)
+        return values
+
+class Session:
+    def __init__(self, oracle, seed, budget, termination):
+        self.oracle = oracle
+        self.n, self.d = oracle.n, oracle.d
+        self.seed, self.budget, self.termination = seed, budget, termination
+        self.weights = [oracle.neighbor_weights(i) for i in range(self.n)]
+        self.neighbors = [tuple(w) for w in self.weights]
+        self.fes = [0]*self.n
+        self.events = [0]*self.n
+        self.population = [0]*self.n
+        self.final = [None]*self.n
+        self.hello = [False]*self.n
+        self.mail = [deque() for _ in range(self.n)]
+        self.bytes = [0]*self.n
+        self.changed = [asyncio.Event() for _ in range(self.n)]
+
+    def status(self, i):
+        return {'fes':self.fes[i], 'max_fes':self.budget,
+                'budget_reached':self.fes[i]>=self.budget,
+                'sent_events':self.events[i], 'sent_individuals':self.population[i]}
+
+    def peer(self, i, j):
+        require(type(j) is int and j in self.neighbors[i], 'Non-neighbor access rejected')
+        return j
+
+    def metadata(self, i):
+        return {'api':API, 'node_id':i, 'node_count':self.n,
+                'dimension':self.d, 'lower_bound':self.oracle.bounds[0],
+                'upper_bound':self.oracle.bounds[1],
+                'neighbors':[{'id':j,'weight':self.weights[i][j]} for j in self.neighbors[i]],
+                'seed':seed_for(self.seed,i), 'max_fes':self.budget,
+                'termination':self.termination}
+
+    def closed(self, i, peer):
+        sources = self.neighbors[i] if peer is None else (peer,)
+        return all(self.final[j] is not None for j in sources)
+
+    def pop(self, i, peer, tag):
+        for k, (message, size) in enumerate(self.mail[i]):
+            if (peer is None or message['sender']==peer) and (tag is None or message['tag']==tag):
+                del self.mail[i][k]
+                self.bytes[i] -= size
+                return message
+        return None
+
+    async def request(self, i, r, frame_size):
+        require(isinstance(r,dict) and type(r.get('id')) is int and 0<=r['id']<2**53, 'Invalid request id')
+        op = r.get('op')
+        fields = {'hello':set(), 'status':set(), 'evaluate':{'points'},
+                  'send_vectors':{'peer','tag','vectors'},
+                  'send_scalar':{'peer','tag','value'},
+                  'receive':{'peer','tag','block'}, 'finish':{'x'}}
+        require(isinstance(op,str) and op in fields,'Unknown operation')
+        require(set(r)=={'id','op'}|fields[op], 'Unexpected or missing request fields')
+        if op=='hello':
+            require(not self.hello[i], 'Handshake already completed')
+            self.hello[i]=True
+            return self.metadata(i)
+        require(self.hello[i] and self.final[i] is None, 'Agent is not active')
+        if op=='status':
+            return self.status(i)
+        if op=='evaluate':
+            p=r['points']
+            require(isinstance(p,list) and 1<=len(p)<=MAX_BATCH,'Invalid evaluation batch size')
+            points=[vector(x,self.d,self.oracle.bounds) for x in p]
+            require(self.fes[i]+len(points)<=MAX_FES_COUNTER,'FE counter overflow')
+            values=self.oracle.evaluate(i,points)
+            self.fes[i]+=len(values)
+            return {'values':values,**self.status(i)}
+        if op in ('send_vectors','send_scalar'):
+            j=self.peer(i,r['peer']); tag=tag_value(r['tag'])
+            if op=='send_vectors':
+                data=r['vectors']
+                require(isinstance(data,list) and 1<=len(data)<=MAX_BATCH,'Invalid message batch size')
+                data=[vector(x,self.d) for x in data]
+                message={'sender':i,'tag':tag,'kind':'vectors','vectors':data}
+                count=len(data)
+            else:
+                message={'sender':i,'tag':tag,'kind':'scalar','value':number(r['value'])}
+                count=0
+            # No delivery and no charge if the target already submitted its final solution.
+            if self.final[j] is not None:
+                return {'delivered':False,**self.status(i)}
+            size=len(json.dumps(message,allow_nan=False,separators=(',',':')).encode())
+            require(size<=MAX_FRAME-1024,'Message exceeds response frame limit')
+            require(len(self.mail[j])<MAX_QUEUE_MESSAGES and self.bytes[j]+size<=MAX_QUEUE_BYTES
+                    and sum(self.bytes)+size<=MAX_TOTAL_QUEUE_BYTES,
+                    'Receiver mailbox resource limit exceeded')
+            self.mail[j].append((message,size));self.bytes[j]+=size
+            self.events[i]+=1;self.population[i]+=count
+            self.changed[j].set()
+            return {'delivered':True,**self.status(i)}
+        if op=='receive':
+            peer=r['peer'];tag=r['tag']
+            if peer is not None: self.peer(i,peer)
+            if tag is not None: tag_value(tag)
+            require(type(r['block']) is bool,'block must be boolean')
+            while True:
+                self.changed[i].clear()
+                message=self.pop(i,peer,tag)
+                closed=self.closed(i,peer)
+                if message is not None or closed or not r['block']:
+                    return {'message':message,'closed':closed}
+                await self.changed[i].wait()
+        if op=='finish':
+            x=vector(r['x'],self.d,self.oracle.bounds)
+            require(self.fes[i]>0,'At least one valid local evaluation is required')
+            if self.termination=='budget':
+                require(self.fes[i]>=self.budget,'Budget-mode node stopped early')
+            self.final[i]=x
+            # This receiver no longer consumes messages.
+            self.mail[i].clear();self.bytes[i]=0
+            for j in self.neighbors[i]: self.changed[j].set()
+            return self.status(i)
+        raise AssertionError('unreachable')
