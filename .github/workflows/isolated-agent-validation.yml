@@ -68,8 +68,8 @@ jobs:
         shell: bash
         run: |
           docker version
-          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
-          docker image inspect cdo-agent-python:0.6.1 > work/rpc-reports/image.json
+          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
+          docker image inspect cdo-agent-python:0.6.2 > work/rpc-reports/image.json
       - name: Run actual 20-node Docker isolation probe
         shell: bash
         run: |

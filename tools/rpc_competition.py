@@ -30,7 +30,7 @@ from agent_protocol import API, MAX_FRAME, Session, require
 sys.path.insert(0,str(ROOT/'sdk/python'))
 import cdo_wire as wire
 
-IMAGES = {'python':'cdo-agent-python:0.6.1','cpp':'cdo-agent-cpp:0.6.1'}
+IMAGES = {'python':'cdo-agent-python:0.6.2','cpp':'cdo-agent-cpp:0.6.2'}
 MAX_BINARY_BYTES = 32 * 1024 * 1024
 COMPILE_TIMEOUT = 180
 MAX_SUBMISSION_BYTES = 32 * 1024 * 1024
@@ -90,16 +90,24 @@ def docker_limits(name,memory,pids,scratch):
             '-e','OMP_NUM_THREADS=1','-e','OPENBLAS_NUM_THREADS=1',
             '-e','MKL_NUM_THREADS=1','-e','NUMEXPR_NUM_THREADS=1']
 
-def command(backend,stage,submission,artifact,name,transport):
+def command(backend,stage,submission,artifact,name,transport,socket_dir=None):
     lang=submission['language']
     if backend=='docker':
         prefix=docker_limits(name,'128m',32,'16m')+['-e','CDO_TRANSPORT='+transport,
             '--mount',f'type=bind,src={stage},dst=/submission,readonly',
             '--workdir','/submission']
         if lang=='python':
-            return prefix+['--entrypoint','python3',IMAGES[lang],'-B','-u','/submission/'+submission['entrypoint']]
-        return prefix+['--mount',f'type=bind,src={artifact},dst=/agent,readonly',
-                       '--entrypoint','/agent',IMAGES[lang]]
+            executable='/usr/local/bin/python3'
+            argv=['-B','-u','/submission/'+submission['entrypoint']]
+        else:
+            prefix+=['--mount',f'type=bind,src={artifact},dst=/agent,readonly']
+            executable='/agent'
+            argv=[]
+        if socket_dir is not None:
+            # Mount only this node's endpoint; no shared socket directory.
+            prefix+=['--mount',f'type=bind,src={socket_dir},dst=/run/cdo,readonly']
+            return prefix+['--entrypoint','/opt/cdo/socket-launcher',IMAGES[lang],executable,*argv]
+        return prefix+['--entrypoint',executable,IMAGES[lang],*argv]
     if lang=='python': return [sys.executable,'-B','-u',str(stage/submission['entrypoint'])]
     return [str(artifact)]
 
@@ -210,34 +218,51 @@ def encode_response(response,session,transport):
     session.profile['response_bytes']+=len(encoded)
     return encoded
 
-async def serve(proc,node,session,log_path,transport):
-    stderr=asyncio.create_task(drain_stderr(proc.stderr,log_path))
+async def serve_io(reader,writer,node,session,transport):
     expected_id=1
+    while True:
+        incoming=await read_request(reader,session,transport)
+        if incoming is None: break
+        req,size=incoming
+        require(isinstance(req,dict) and type(req.get('id')) is int and req['id']==expected_id,
+                'Requests must have sequential integer ids starting at 1')
+        expected_id+=1
+        try:
+            result=await session.request(node,req,size)
+            ops=session.profile['requests'];op=req['op'];ops[op]=ops.get(op,0)+1
+            response={'id':req['id'],'ok':True,'result':result}
+        except ValueError as e:
+            # A protocol violation invalidates the whole run.
+            writer.write(encode_response({'id':req['id'],'ok':False,'error':str(e)},session,transport))
+            await writer.drain()
+            raise
+        writer.write(encode_response(response,session,transport))
+        await writer.drain()
+
+async def serve(proc,node,session,log_path,transport,endpoint=None):
+    stderr=asyncio.create_task(drain_stderr(proc.stderr,log_path))
+    writer=None
+    exited=None
     try:
-        while True:
-            incoming=await read_request(proc.stdout,session,transport)
-            if incoming is None: break
-            req,size=incoming
-            require(isinstance(req,dict) and type(req.get('id')) is int and req['id']==expected_id,
-                    'Requests must have sequential integer ids starting at 1')
-            expected_id+=1
-            try:
-                result=await session.request(node,req,size)
-                ops=session.profile['requests'];op=req['op'];ops[op]=ops.get(op,0)+1
-                response={'id':req['id'],'ok':True,'result':result}
-            except ValueError as e:
-                # A protocol violation invalidates the whole run.
-                proc.stdin.write(encode_response({'id':req['id'],'ok':False,'error':str(e)},session,transport))
-                await proc.stdin.drain()
-                raise
-            proc.stdin.write(encode_response(response,session,transport))
-            await proc.stdin.drain()
+        if endpoint is not None:
+            # Fail promptly if startup/exec failed before connecting.
+            exited=asyncio.create_task(proc.wait())
+            done,_=await asyncio.wait((endpoint,exited),return_when=asyncio.FIRST_COMPLETED)
+            require(endpoint in done and not endpoint.cancelled(),
+                    f'Agent {node} exited before connecting')
+            reader,writer=endpoint.result()
+            await serve_io(reader,writer,node,session,transport)
+        else:
+            writer=proc.stdin
+            await serve_io(proc.stdout,writer,node,session,transport)
         rc=await proc.wait()
         require(rc==0,f'Agent {node} exited with code {rc}')
         require(session.final[node] is not None,f'Agent {node} exited without submitting a solution')
     finally:
-        if proc.stdin:
-            proc.stdin.close()
+        if writer is not None: writer.close()
+        if exited is not None:
+            if not exited.done(): exited.cancel()
+            await asyncio.gather(exited,return_exceptions=True)
         if proc.returncode is not None and not stderr.done():
             try:
                 await asyncio.wait_for(asyncio.shield(stderr),timeout=1)
@@ -246,6 +271,24 @@ async def serve(proc,node,session,log_path,transport):
         if not stderr.done():
             stderr.cancel()
         await asyncio.gather(stderr,return_exceptions=True)
+
+async def private_endpoint(root,node):
+    # Each container receives only its own isolated endpoint directory.
+    path=root/str(node)
+    path.mkdir(mode=0o755)
+    sock=path/'agent.sock'
+    connected=asyncio.get_running_loop().create_future()
+    server=None
+    def accept(reader,writer):
+        if connected.done():
+            writer.close()
+            return
+        connected.set_result((reader,writer))
+        server.close()  # one connection for the whole agent lifetime
+    options={'cleanup_socket':False} if sys.version_info>=(3,13) else {}
+    server=await asyncio.start_unix_server(accept,path=str(sock),limit=MAX_FRAME+1,**options)
+    sock.chmod(0o666)
+    return path,server,connected
 
 async def clean(procs,names,backend):
     for proc in procs:
@@ -275,20 +318,27 @@ async def sample_host_memory(session):
             pass
         await asyncio.sleep(.5)
 
-async def execute(session,stage,submission,artifact,backend,logdir,timeout,transport):
-    procs=[];names=[];tasks=[]
+async def execute(session,stage,submission,artifact,backend,logdir,timeout,transport,channel='stdio'):
+    procs=[];names=[];tasks=[];endpoints=[]
     token='cdo-'+uuid.uuid4().hex[:16]
     logdir.mkdir(parents=True,exist_ok=True)
+    sockets=tempfile.TemporaryDirectory(prefix='cdo-sock-') if channel=='unix' else None
     async def run():
         for node in range(session.n):
             name=f'{token}-{node}'
+            socket_dir=None
+            connected=None
+            if sockets is not None:
+                socket_dir,server,connected=await private_endpoint(Path(sockets.name),node)
+                endpoints.append((server,connected))
             if backend=='docker': names.append(name)
-            p=await asyncio.create_subprocess_exec(*command(backend,stage,submission,artifact,name,transport),
-                  stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
+            p=await asyncio.create_subprocess_exec(*command(backend,stage,submission,artifact,name,transport,socket_dir),
+                  stdin=asyncio.subprocess.DEVNULL if sockets is not None else asyncio.subprocess.PIPE,
+                  stdout=asyncio.subprocess.DEVNULL if sockets is not None else asyncio.subprocess.PIPE,
                   stderr=asyncio.subprocess.PIPE,limit=MAX_FRAME+1,cwd=stage,
                   env=child_env(transport) if backend=='process' else None,start_new_session=True)
             procs.append(p)
-            tasks.append(asyncio.create_task(serve(p,node,session,logdir/f'node_{node:03d}.stderr.log',transport)))
+            tasks.append(asyncio.create_task(serve(p,node,session,logdir/f'node_{node:03d}.stderr.log',transport,connected)))
         await asyncio.gather(*tasks)
     monitor=asyncio.create_task(sample_host_memory(session))
     try:
@@ -299,7 +349,16 @@ async def execute(session,stage,submission,artifact,backend,logdir,timeout,trans
         for t in tasks:
             if not t.done(): t.cancel()
         await asyncio.gather(*tasks,return_exceptions=True)
+        for server,connected in endpoints:
+            server.close()
+            if connected.done() and not connected.cancelled():
+                connected.result()[1].close()
+            else: connected.cancel()
         await clean(procs,names,backend)
+        for server,_ in endpoints:
+            try: await asyncio.wait_for(server.wait_closed(),timeout=2)
+            except asyncio.TimeoutError: pass
+        if sockets is not None: sockets.cleanup()
 
 def make_record(dataset,case,seed,plan,session,seconds,solutions):
     n=session.n; x=np.asarray(session.final,dtype=np.float64)
@@ -320,6 +379,7 @@ def make_record(dataset,case,seed,plan,session,seconds,solutions):
             'control_messages_per_node':[0]*n,'control_messages_total':0}
 
 def test(args):
+    require(args.channel=='stdio' or args.backend=='docker','Unix channel is available only for isolated Docker agents')
     root,submission=load_submission(args.submission)
     dataset=Legacy2025Dataset(args.work.resolve()/'patched/Benchmarks')
     plan=load_plan(args.plan,dataset)
@@ -352,7 +412,7 @@ def test(args):
                     start=time.monotonic();cpu_start=time.process_time()
                     try:
                         session=Session(dataset.create_local_oracle(case),seed,plan['max_fes_per_node'],plan['termination'])
-                        asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds'],args.transport))
+                        asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds'],args.transport,args.channel))
                         record=make_record(dataset,case,seed,plan,session,time.monotonic()-start,out/(stem+'.csv'))
                         write_json(out/(stem+'.native.json'),record)
                         entry.update(evaluate(dataset,plan,case,seed,record,out/(stem+'.csv')))
@@ -365,7 +425,7 @@ def test(args):
                         wall=time.monotonic()-start
                         profile={'schema':'cdo.profile.v1','algorithm_id':submission['algorithm_id'],
                                  'case':case,'seed':seed,'nodes':session.n,'budget':session.budget,
-                                 'backend':args.backend,'transport':args.transport,'status':entry['status'],'wall_seconds':wall,
+                                 'backend':args.backend,'transport':args.transport,'channel':args.channel,'status':entry['status'],'wall_seconds':wall,
                                  'organizer_cpu_seconds':time.process_time()-cpu_start,
                                  'organizer_peak_rss_kib_since_process_start':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                                  'fes_total':sum(session.fes),'evaluations_per_wall_second':sum(session.fes)/max(wall,1e-12),
@@ -383,7 +443,7 @@ def test(args):
         ok=count==len(plan['cases'])*len(plan['seeds'])
         write_json(out/'summary.json',{'schema':'cdo.evaluation.v1','status':'pass' if ok else 'fail',
                    'algorithm_id':submission['algorithm_id'],'dataset':dataset.identity,
-                   'backend':args.backend,'transport':args.transport,'language':submission['language'],'trust_model':trust,'passed_runs':count,'total_runs':len(rows),
+                   'backend':args.backend,'transport':args.transport,'channel':args.channel,'language':submission['language'],'trust_model':trust,'passed_runs':count,'total_runs':len(rows),
                    'scientific_performance_validated':False})
         return 0 if ok else 1
     except Exception as e:
@@ -398,6 +458,7 @@ def main():
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--backend',choices=('docker','process'),default='docker')
     p.add_argument('--transport',choices=('jsonl','binary'),default='jsonl',help='Organizer-selected codec; JSONL remains the compatibility default')
+    p.add_argument('--channel',choices=('stdio','unix'),default='stdio',help='Docker-only private Unix socket channel, or compatibility stdio')
     return test(p.parse_args())
 
 if __name__=='__main__': raise SystemExit(main())

@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — binary transport preview v0.6.1
+# CDO Competition Benchmark — direct-channel preview v0.6.2
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -63,14 +63,29 @@ the organizer selects --transport binary for binary execution. Do not claim
 performance gains or formal-budget completion before the new Actions results.
 See [binary transport and budget study](docs/BINARY_TRANSPORT.md).
 
+## Direct-channel optimization (v0.6.2 preview)
+
+V0.6.1 passed all six workflows and all 25 matched codec pairs. The 100,000-FE
+per-node CCSA-DES F1 run (20 nodes) passed at 100,104 actual FEs/node in
+146.04 seconds (13,709 FE/s aggregate). The 1,000,000- and 3,000,000-FE
+jobs were skipped: the measured runtime gate was not satisfied.
+
+V0.6.2 preserves the SDK and introduces an optional Docker-only private
+Unix socket channel, plus cached dimension-dependent oracle coefficients.
+The new channel is not yet accepted until the new workflow passes.
+See [channel validation and measured history](docs/DIRECT_CHANNEL.md).
+The earlier stdio/JSONL paths remain compatibility defaults.
+
 ## Remaining stages
 
-1. Verify new/old codec parity, malformed-frame handling and previous regression tests.
-2. Measure 100,000 FEs/node; advance to 1,000,000 and 3,000,000 only when measured
-   throughput passes conservative runtime gates. Archive skipped/failed states honestly.
-3. Improve throughput if necessary; perform longer comparisons on both baselines.
+1. Validate V0.6.2 isolation, exact scores and counters, all previous
+   regressions, and actual channel throughput.
+2. Repeat 100,000 FEs/node under both binary channels on the same runner.
+   Advance to 1,000,000 and 3,000,000 only under the unchanged measured gates.
+3. If needed, further optimize the measured bottleneck and evaluate long
+   runs of both baseline adapters and larger graphs.
 4. Private Codabench integration, official worker limits and security review.
 5. Final scoring, hidden problem design and competition release.
 
-The Docker prototype is not a certified adversarial sandbox. The original benchmark
-remains unchanged apart from the previously documented F11 correction.
+The Docker prototype is not a certified adversarial sandbox. The original
+benchmark remains unchanged apart from the previously documented F11 correction.

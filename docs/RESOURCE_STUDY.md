@@ -47,7 +47,7 @@ claim.
     python3 tools/prepare.py
     python3 tools/audit.py
     python3 tests/batch_oracle_check.py --dataset work/patched/Benchmarks --output work/oracle-check.json
-    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
     python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_short.json --output work/resource-reports/scale
     python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_medium.json --output work/resource-reports/medium
     python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_long.json --output work/resource-reports/long
@@ -71,3 +71,7 @@ transport traffic. These are historical measurements, not V0.6.1 results.
 See [BINARY_TRANSPORT.md](BINARY_TRANSPORT.md) for the paired transport
 study and staged full-budget tests. New profile records separately report
 binary_decode_seconds, binary_encode_seconds and transport.
+
+## V0.6.1 measured results and V0.6.2 follow-up
+
+The 20-node CCSA-DES binary 100k run passed at 100,104 FEs/node in 146.04s. The measured oracle time was 56.92s, binary decoding 14.61s, encoding 11.48s. These are cumulative component times, not a mutually exclusive wall-time breakdown. The 1m and 3m gates did not run. V0.6.2 profiles the optional direct channel and caches immutable oracle coefficients; the original scorer, FE and communication rules are unchanged. See [DIRECT_CHANNEL.md](DIRECT_CHANNEL.md).

@@ -96,7 +96,7 @@ jobs:
           sudo apt-get install -y python3-numpy
           python3 tools/prepare.py
           python3 tools/audit.py
-          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
+          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
           mkdir -p work/resource-reports
           { echo "CPU count: $(nproc)"; free -h; lscpu; docker info; } > work/resource-reports/runner_environment.txt
       - name: Measure 20, 40 and 81 node Docker configurations

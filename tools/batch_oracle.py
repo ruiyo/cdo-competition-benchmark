@@ -6,11 +6,21 @@ oracle unchanged for cross-checking. All calculations use float64.
 """
 from __future__ import annotations
 import numpy as np
+from functools import lru_cache
 
-def base_batch(kind, z):
+@lru_cache(maxsize=16)
+def coefficients(d):
+    idx=np.arange(d,dtype=np.float64)
+    den=d-1
+    arrays=(idx,np.power(1e6,idx/den),np.sqrt(idx+1),
+            np.power(10,.5*idx/den),.2*idx[None,:]/den)
+    for a in arrays:a.flags.writeable=False
+    return arrays
+
+def base_batch(kind,z):
     y=np.array(z,dtype=np.float64,copy=True)
     d=y.shape[1]
-    idx=np.arange(d,dtype=np.float64)
+    idx,elliptic_weights,griewank_scale,axis_scale,asymmetry=coefficients(d)
     if kind in ('elliptic','schwefel','ackley','rastrigin'):
         nz=y!=0
         h=np.zeros_like(y)
@@ -20,18 +30,18 @@ def base_batch(kind, z):
         y=np.sign(y)*np.exp(h+.049*(np.sin(c1*h)+np.sin(c2*h)))
     if kind in ('schwefel','ackley','rastrigin'):
         pos=y>0
-        exponent=1+.2*idx[None,:]/(d-1)*np.sqrt(np.maximum(y,0))
+        exponent=1+asymmetry*np.sqrt(np.maximum(y,0))
         y[pos]=np.power(y[pos],exponent[pos])
     if kind in ('ackley','rastrigin'):
-        y*=np.power(10,.5*idx/(d-1))
+        y*=axis_scale
     if kind=='elliptic':
-        v=np.sum(np.power(1e6,idx/(d-1))*y*y,axis=1)
+        v=np.sum(elliptic_weights*y*y,axis=1)
     elif kind=='schwefel':
         v=np.sum(np.cumsum(y,axis=1)**2,axis=1)
     elif kind=='rosenbrock':
         v=np.sum(100*(y[:,:-1]**2-y[:,1:])**2+(y[:,:-1]-1)**2,axis=1)
     elif kind=='griewank':
-        v=np.sum(y*y,axis=1)/4000-np.prod(np.cos(y/np.sqrt(idx+1)),axis=1)+1
+        v=np.sum(y*y,axis=1)/4000-np.prod(np.cos(y/griewank_scale),axis=1)+1
     elif kind=='rastrigin':
         v=np.sum(y*y-10*np.cos(2*np.pi*y)+10,axis=1)
     elif kind=='ackley':

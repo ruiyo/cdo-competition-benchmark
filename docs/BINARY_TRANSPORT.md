@@ -115,8 +115,8 @@ MASOIE, 81-node runs or Codabench infrastructure.
 
 ## Reproduce
 
-    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
-    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.1 .
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
+    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.2 .
     python3 tests/binary_protocol_test.py
     python3 tools/prepare.py
     python3 tools/audit.py
@@ -126,3 +126,7 @@ MASOIE, 81-node runs or Codabench infrastructure.
 
 Use distinct empty output folders. See the actual workflow artifacts for
 measured results, not the development plan.
+
+## V0.6.2 follow-up
+
+V0.6.1's 25 matched pairs and 100,000-FE threshold passed. The 1m and 3m jobs were skipped by the gate. V0.6.2 keeps the CDO1 codec and adds a separate optional Unix channel. The gate thresholds are unchanged; the new 100k paired channel test and later budget stages use the updated runtime images. See [DIRECT_CHANNEL.md](DIRECT_CHANNEL.md) for measured history and new acceptance tests.

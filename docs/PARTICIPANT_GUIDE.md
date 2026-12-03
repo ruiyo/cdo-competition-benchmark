@@ -1,6 +1,6 @@
 # CDO competition — Participant Technical Guide
 
-**Development release 0.6.1-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
+**Development release 0.6.2-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
 
 This guide is the participant-facing technical contract. It explains how to
 implement, package and locally test an algorithm without editing the organizer's
@@ -236,7 +236,7 @@ For the isolated development backend, install Docker separately and ensure
 your user can run the Docker CLI. Build the organizer-controlled runtime:
 
     docker build -f docker/agent-python.Dockerfile \
-        -t cdo-agent-python:0.6.1 .
+        -t cdo-agent-python:0.6.2 .
 
     python3 tools/rpc_competition.py \
         --submission examples/rpc_neighbor_search \
@@ -245,7 +245,7 @@ your user can run the Docker CLI. Build the organizer-controlled runtime:
 
 For an isolated C++ submission, build the C++ image and use the same evaluator:
 
-    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.1 .
+    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.2 .
     python3 tools/rpc_competition.py \
         --submission examples/rpc_cpp_search \
         --plan test_plans/rpc_docker_acceptance.json \
@@ -334,7 +334,7 @@ the codec through CDO_TRANSPORT. Participants must not override this value
 or write unrelated output to stdout. Python and C++ SDKs handle framing
 automatically. See [binary transport](BINARY_TRANSPORT.md) for the exact
 wire format and resource limits. Use the same SDK source as before with
-the 0.6.1 runtime images. NumPy is required for Python binary mode.
+the 0.6.2 runtime images. NumPy is required for Python binary mode.
 
 Transport bytes are engineering diagnostics, not communication score.
 The broker's mailbox quota is now based on a common logical float64 payload
@@ -346,3 +346,7 @@ consensus and logical communication rules are unchanged.
 
 The new tests compare identical submissions and plans; actual performance
 and acceptance are recorded in Actions rather than assumed.
+
+## 12. Optional direct channel (V0.6.2 preview)
+
+The organizer may use `--transport binary --channel unix` with Docker. The SDK methods, submission manifests, stdin/stdout logical protocol and scoring stay unchanged. An organizer-controlled launcher connects only the node's private Unix socket and redirects its stdin/stdout before executing the submitted program. This is not permission to connect to other nodes or override the transport. The compatibility default is `--channel stdio`. The direct channel is experimental until its isolation and equivalence tests pass. See [DIRECT_CHANNEL.md](DIRECT_CHANNEL.md).

@@ -11,20 +11,22 @@ def main():
     p.add_argument('--budget',type=int,required=True)
     p.add_argument('--next-budget',type=int,default=0)
     p.add_argument('--projected-limit-seconds',type=int,default=0)
+    p.add_argument('--require-channel',choices=('stdio','unix'),default='stdio')
     a=p.parse_args()
     summary=json.loads((a.root/'summary.json').read_text())
     record=json.loads((a.root/'F1_2026.evaluation.json').read_text())
     prof=json.loads((a.root/'F1_2026.profile.json').read_text())
     expected=((a.budget+171)//172)*172
     assert summary['status']=='pass' and summary['backend']=='docker' and summary['transport']=='binary'
-    assert record['status']=='pass' and record['fes_per_node']==[expected]*20
+    assert summary['channel']==prof['channel']==a.require_channel
+    assert record['status']=='pass and record['fes_per_node']==[expected]*20
     assert prof['status']=='pass' and prof['transport']=='binary' and prof['budget']==a.budget
     assert prof['fes_total']==20*expected and prof['wall_seconds']>0
     throughput=prof['fes_total']/prof['wall_seconds']
     projected=20*a.next_budget/throughput if a.next_budget else None
     advance=bool(projected is not None and 1.5*projected<=a.projected_limit_seconds)
     report={'status':'pass','budget_per_node':a.budget,'actual_fes_per_node':expected,
-            'nodes':20,'case':'F1','seed':2026,'transport':'binary',
+            'nodes':20,'case':'F1','seed':2026,'transport':'binary','channel':a.require_channel,
             'wall_seconds':prof['wall_seconds'],'aggregate_fes_per_second':throughput,
             'wire_bytes':prof['request_bytes']+prof['response_bytes'],
             'next_budget':a.next_budget or None,'illustrative_next_seconds':projected,

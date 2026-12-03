@@ -1,6 +1,6 @@
 # CDO 参赛者技术手册（中文快速入门）
 
-版本：V0.6.1 预览开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
+版本：V0.6.2 预览开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
 [Participant Technical Guide](PARTICIPANT_GUIDE.md)。
 
 ## 参赛任务
@@ -79,12 +79,12 @@ FE 预算保持软限制：完整迭代后判断终止，不截断最后一轮�
 
 process 后端只适合可信开发。隔离测试：
 
-    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
     python3 tools/rpc_competition.py --submission examples/rpc_neighbor_search --plan test_plans/rpc_docker_acceptance.json --output work/isolated
 
 C++ 隔离测试：
 
-    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.1 .
+    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.2 .
     python3 tools/rpc_competition.py --submission examples/rpc_cpp_search --plan test_plans/rpc_docker_acceptance.json --output work/cpp-isolated
 
 使用新的空结果目录。输出 summary.json、runs.csv、每次运行的评价 JSON、
@@ -100,9 +100,18 @@ V0.5 已加入跨语言一致性验证工作流，运行状态以实际验收报
 
 Python/C++ SDK 的方法与提交清单不变，组织者通过 --transport binary 选择 CDO1 二进制模式，兼容测试仍默认 JSONL。参赛者不需要修改算法或手动封装二进制帧。Python 二进制模式需要 NumPy（运行镜像已包含）。
 
-    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
     python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_long.json --output work/binary-demo --transport binary
 
 控制信息使用 JSON，批量候选解、向量消息、评价结果和最终解使用 little-endian float64 数组。邮箱限额统一按 float64 载荷字节加128字节消息开销计算，2 MiB 传输帧限制仍生效；不同协议可容纳的最大实际批量可能不同，因此正式比赛应统一传输模式。实际传输字节只用于诊断，不改变通信成本“发送次数+发送个体数量”。不得更改组织者选定的协议或向 stdout 输出日志。
 
 10万、100万及300万 FE 是逐级性能验证计划，而非已完成的正式实验；后续预算受前一阶段实测吞吐量约束。详见 [传输规范及预算测试](BINARY_TRANSPORT.md)。
+
+## V0.6.2 直连通道
+
+组织者可在 Docker 模式下选择 `--transport binary --channel unix`。参赛者 SDK、提交格式、FE 预算、邻居通信与评分规则保持不变；参赛代码无需直接操作 socket。每个节点仅挂载自己的专用端点，仍禁止外部网络、跨节点直接连接和访问组织者私有数据。兼容默认通道为 stdio。直连模式以实际验收为准。
+
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
+    python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_long.json --output work/unix-demo --transport binary --channel unix
+
+V0.6.1 已完成 F1 的10万 FE 阈值实验（实际100,104次/节点），100万和300万 FE 仍未完成。V0.6.2 将按不变的吞吐量门槛逐级验证。见 [直连通道技术说明](DIRECT_CHANNEL.md)。

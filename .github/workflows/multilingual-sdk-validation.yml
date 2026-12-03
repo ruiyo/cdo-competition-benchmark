@@ -51,10 +51,10 @@ jobs:
       - name: Build organizer controlled runtime images
         shell: bash
         run: |
-          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
-          docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.1 .
-          docker run --rm --network none --entrypoint python3 cdo-agent-python:0.6.1 -c 'import numpy; print(numpy.__version__); assert numpy.__version__=="2.2.6"'
-          docker image inspect cdo-agent-python:0.6.1 cdo-agent-cpp:0.6.1 > work/multilingual-reports/images.json
+          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
+          docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.2 .
+          docker run --rm --network none --entrypoint python3 cdo-agent-python:0.6.2 -c 'import numpy; print(numpy.__version__); assert numpy.__version__=="2.2.6"'
+          docker image inspect cdo-agent-python:0.6.2 cdo-agent-cpp:0.6.2 > work/multilingual-reports/images.json
       - name: Test C++ and NumPy in actual isolated containers
         shell: bash
         run: |

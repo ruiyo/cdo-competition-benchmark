@@ -15,6 +15,8 @@ on:
       - 'tools/agent_protocol.py'
       - 'tools/rpc_competition.py'
       - 'tools/compare_transports.py'
+      - 'tools/compare_channels.py'
+      - 'tests/rpc_socket_probe/**'
       - 'tools/budget_gate.py'
       - 'tools/batch_oracle.py'
       - 'tests/binary_protocol_test.py'
@@ -50,8 +52,8 @@ jobs:
       - name: Build the Python and C++ runtime images
         shell: bash
         run: |
-          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
-          docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.1 .
+          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
+          docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.2 .
       - name: Compare Python and C++ conformance across original cases
         shell: bash
         run: |
@@ -99,6 +101,44 @@ jobs:
           print('BINARY_ACCEPTANCE_PASS: 25 matched pairs, 50 runs')
           PY
           test -z "$(docker ps -aq --filter name=cdo-)"
+      - name: Verify the isolated Unix channel on both languages and all node scales
+        shell: bash
+        run: |
+          python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_short.json --output work/binary-reports/scale_unix --transport binary --channel unix
+          python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_long.json --output work/binary-reports/long_unix --transport binary --channel unix
+          python3 tools/rpc_competition.py --submission work/submissions/masoie_sdk --plan test_plans/rpc_masoie_acceptance.json --output work/binary-reports/masoie_unix --transport binary --channel unix
+          for test in scale long masoie; do
+            python3 tools/compare_channels.py --stdio work/binary-reports/"$test"_binary --unix work/binary-reports/"$test"_unix --output work/binary-reports/"$test"_channel.json
+          done
+      - name: Check Unix endpoint isolation and forbidden operations
+        shell: bash
+        run: |
+          printf 'organizer canary\n' > /tmp/cdo-organizer-secret.txt
+          python3 tools/rpc_competition.py --submission tests/rpc_socket_probe --plan test_plans/rpc_docker_acceptance.json --output work/binary-reports/socket_probe --transport binary --channel unix
+          rm -f /tmp/cdo-organizer-secret.txt
+          for test in binary_invalid forbidden cpp_forbidden timeout; do
+            plan=test_plans/rpc_docker_acceptance.json
+            if [ "$test" = timeout ]; then plan=test_plans/rpc_failure_timeout.json; fi
+            if python3 tools/rpc_competition.py --submission tests/rpc_"$test" --plan "$plan" --output work/binary-reports/unix_reject_"$test" --transport binary --channel unix; then
+              echo "Invalid Unix channel operation passed"; exit 1
+            fi
+            test -z "$(docker ps -aq --filter name=cdo-)"
+          done
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          root=Path('work/binary-reports')
+          for kind,want in [('binary_invalid','Binary frame length exceeds limit'),('forbidden','Non-neighbor access rejected'),('cpp_forbidden','Non-neighbor access rejected'),('timeout','TIMEOUT')]:
+              r=json.loads((root/('unix_reject_'+kind)/'F1_2026.evaluation.json').read_text())
+              assert r['status']=='fail' and want in r['error'] and 'metrics' not in r,r
+          reports=[json.loads(p.read_text()) for p in root.glob('*_channel.json')]
+          assert len(reports)==3 and sum(r['pairs'] for r in reports)==5
+          assert all(r['exact_scores_and_counters'] for r in reports)
+          s=json.loads((root/'socket_probe/summary.json').read_text())
+          assert s['status']=='pass' and s['channel']=='unix'
+          (root/'channel_acceptance.json').write_text(json.dumps({'status':'pass','matched_pairs':5,'socket_isolation_probe':True,'negative_checks':4,'public_security_certified':False},indent=2)+'\n')
+          print('UNIX_CHANNEL_ACCEPTANCE_PASS: five matched pairs, endpoint probe and four negative checks')
+          PY
       - name: Clean remaining containers
         if: always()
         shell: bash
@@ -127,16 +167,19 @@ jobs:
           sudo apt-get install -y python3-numpy
           python3 tools/prepare.py
           python3 tools/audit.py
-          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
+          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
           mkdir -p work/budget-reports
           { echo "CPU count: $(nproc)"; free -h; lscpu; } > work/budget-reports/runner_environment.txt
       - name: Measure F1 20-node CCSA-DES at 100000 FE threshold
         shell: bash
-        run: python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/binary_budget_100000.json --output work/budget-reports/run --transport binary
+        run: |
+          python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/binary_budget_100000.json --output work/budget-reports/stdio --transport binary --channel stdio
+          python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/binary_budget_100000.json --output work/budget-reports/run --transport binary --channel unix
+          python3 tools/compare_channels.py --stdio work/budget-reports/stdio --unix work/budget-reports/run --output work/budget-reports/channel_comparison.json
       - name: Verify actual FEs and record next-stage eligibility
         id: gate
         shell: bash
-        run: python3 tools/budget_gate.py --root work/budget-reports/run --budget 100000 --next-budget 1000000 --projected-limit-seconds 1800
+        run: python3 tools/budget_gate.py --root work/budget-reports/run --budget 100000 --next-budget 1000000 --projected-limit-seconds 1800 --require-channel unix
       - name: Clean prototype containers
         if: always()
         shell: bash
@@ -166,16 +209,16 @@ jobs:
           sudo apt-get install -y python3-numpy
           python3 tools/prepare.py
           python3 tools/audit.py
-          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
+          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
           mkdir -p work/budget-reports
           { echo "CPU count: $(nproc)"; free -h; lscpu; } > work/budget-reports/runner_environment.txt
       - name: Measure F1 20-node CCSA-DES at 1000000 FE threshold
         shell: bash
-        run: python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/binary_budget_1000000.json --output work/budget-reports/run --transport binary
+        run: python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/binary_budget_1000000.json --output work/budget-reports/run --transport binary --channel unix
       - name: Verify actual FEs and record next-stage eligibility
         id: gate
         shell: bash
-        run: python3 tools/budget_gate.py --root work/budget-reports/run --budget 1000000 --next-budget 3000000 --projected-limit-seconds 3600
+        run: python3 tools/budget_gate.py --root work/budget-reports/run --budget 1000000 --next-budget 3000000 --projected-limit-seconds 3600 --require-channel unix
       - name: Clean prototype containers
         if: always()
         shell: bash
@@ -205,16 +248,16 @@ jobs:
           sudo apt-get install -y python3-numpy
           python3 tools/prepare.py
           python3 tools/audit.py
-          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
+          docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
           mkdir -p work/budget-reports
           { echo "CPU count: $(nproc)"; free -h; lscpu; } > work/budget-reports/runner_environment.txt
       - name: Measure F1 20-node CCSA-DES at 3000000 FE threshold
         shell: bash
-        run: python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/binary_budget_3000000.json --output work/budget-reports/run --transport binary
+        run: python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/binary_budget_3000000.json --output work/budget-reports/run --transport binary --channel unix
       - name: Verify actual FEs and record next-stage eligibility
         id: gate
         shell: bash
-        run: python3 tools/budget_gate.py --root work/budget-reports/run --budget 3000000 --next-budget 0 --projected-limit-seconds 0
+        run: python3 tools/budget_gate.py --root work/budget-reports/run --budget 3000000 --next-budget 0 --projected-limit-seconds 0 --require-channel unix
       - name: Clean prototype containers
         if: always()
         shell: bash
