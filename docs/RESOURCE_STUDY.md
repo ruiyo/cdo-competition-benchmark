@@ -3,7 +3,7 @@
 ## Scope
 
 Engineering performance, not optimization quality. Dataset, FE accounting,
-communication accounting, final scorer, protocol and v0.5 images remain unchanged.
+communication accounting, final scorer, protocol and v0.6.1 images remain unchanged.
 The organizer uses a float64 vectorized batch kernel, compared against the
 independent unchanged row oracle.
 
@@ -47,7 +47,7 @@ claim.
     python3 tools/prepare.py
     python3 tools/audit.py
     python3 tests/batch_oracle_check.py --dataset work/patched/Benchmarks --output work/oracle-check.json
-    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.5 .
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
     python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_short.json --output work/resource-reports/scale
     python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_medium.json --output work/resource-reports/medium
     python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_long.json --output work/resource-reports/long
@@ -62,3 +62,12 @@ Full-budget experiments, larger population exchanges, resource-aware
 concurrency, reproducible per-container monitoring, Codabench restrictions
 and adversarial isolation review. No ranking rule or formal resource limit
 has been changed.
+
+## V0.6.1 follow-up
+
+The V0.6 resource study passed all five Docker configurations; the earlier
+20-node F1/8600-FE run measured 31.41 seconds and about 426 MB combined
+transport traffic. These are historical measurements, not V0.6.1 results.
+See [BINARY_TRANSPORT.md](BINARY_TRANSPORT.md) for the paired transport
+study and staged full-budget tests. New profile records separately report
+binary_decode_seconds, binary_encode_seconds and transport.

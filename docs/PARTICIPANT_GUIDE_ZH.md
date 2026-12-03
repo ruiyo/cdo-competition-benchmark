@@ -1,6 +1,6 @@
 # CDO 参赛者技术手册（中文快速入门）
 
-版本：V0.6 预览开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
+版本：V0.6.1 预览开发版；协议 cdo.agent.jsonl.v1。完整技术规范及线协议见
 [Participant Technical Guide](PARTICIPANT_GUIDE.md)。
 
 ## 参赛任务
@@ -79,19 +79,30 @@ FE 预算保持软限制：完整迭代后判断终止，不截断最后一轮�
 
 process 后端只适合可信开发。隔离测试：
 
-    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.5 .
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
     python3 tools/rpc_competition.py --submission examples/rpc_neighbor_search --plan test_plans/rpc_docker_acceptance.json --output work/isolated
 
 C++ 隔离测试：
 
-    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.5 .
+    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.1 .
     python3 tools/rpc_competition.py --submission examples/rpc_cpp_search --plan test_plans/rpc_docker_acceptance.json --output work/cpp-isolated
 
 使用新的空结果目录。输出 summary.json、runs.csv、每次运行的评价 JSON、
 最终节点解和日志。该开发版测试不代表正式性能排名。
 
-V0.5 已加入跨语言一致性验证工作流，运行状态以实际验收报告为准。MASOIE SDK 版为通信适配版本，CCSA-DES 已恢复此前研究项目 v3 复现源码并完成标准 SDK 移植，原文件及移植差异见 [基线说明](../baselines/README.md)，不等同于已核实的作者原版。V0.6 预览新增批量评价加速和资源测量，协议、提交格式及 V0.5 运行镜像标签保持不变。正式预算性能、80+节点容器资源和公开竞赛安全审计仍以实际验证结果为准。
+V0.5 已加入跨语言一致性验证工作流，运行状态以实际验收报告为准。MASOIE SDK 版为通信适配版本，CCSA-DES 已恢复此前研究项目 v3 复现源码并完成标准 SDK 移植，原文件及移植差异见 [基线说明](../baselines/README.md)，不等同于已核实的作者原版。V0.6 预览新增批量评价加速和资源测量，该阶段未改变协议、提交格式；V0.6.1 则新增可选二进制传输及对应运行镜像。正式预算性能、80+节点容器资源和公开竞赛安全审计仍以实际验证结果为准。
 
 ## 性能诊断
 
 每次运行新增 *.profile.json，记录实际 FE、耗时、评价吞吐量、JSON 请求/响应字节、目标函数计算时间、序列化时间和资源观测值，仅用于工程诊断，不参与排名。详见 [资源验证说明](RESOURCE_STUDY.md)。
+
+## V0.6.1 二进制传输与本地测试
+
+Python/C++ SDK 的方法与提交清单不变，组织者通过 --transport binary 选择 CDO1 二进制模式，兼容测试仍默认 JSONL。参赛者不需要修改算法或手动封装二进制帧。Python 二进制模式需要 NumPy（运行镜像已包含）。
+
+    docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.1 .
+    python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_scale_long.json --output work/binary-demo --transport binary
+
+控制信息使用 JSON，批量候选解、向量消息、评价结果和最终解使用 little-endian float64 数组。邮箱限额统一按 float64 载荷字节加128字节消息开销计算，2 MiB 传输帧限制仍生效；不同协议可容纳的最大实际批量可能不同，因此正式比赛应统一传输模式。实际传输字节只用于诊断，不改变通信成本“发送次数+发送个体数量”。不得更改组织者选定的协议或向 stdout 输出日志。
+
+10万、100万及300万 FE 是逐级性能验证计划，而非已完成的正式实验；后续预算受前一阶段实测吞吐量约束。详见 [传输规范及预算测试](BINARY_TRANSPORT.md)。

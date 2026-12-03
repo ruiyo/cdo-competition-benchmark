@@ -1,4 +1,4 @@
-# C++ SDK — participant guide (v0.5)
+# C++ SDK — participant guide (v0.6.1)
 
 The C++17 SDK implements the same cdo.agent.jsonl.v1 protocol as Python.
 There is no separate evaluator, MPI rank API, global oracle or free
@@ -98,7 +98,7 @@ frame and mailbox limits and match receive tags to sent messages.
 
 ## Local testing
 
-    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.5 .
+    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.1 .
     python3 tools/prepare.py
     python3 tools/audit.py
     python3 tools/rpc_competition.py --submission examples/rpc_cpp_search --plan test_plans/rpc_docker_acceptance.json --output work/cpp-result
@@ -113,3 +113,11 @@ Compiler stdout/stderr is captured in compile.log. Source staging,
 compile-time resource limits, runtime memory, timeouts and output format
 are described in the main guide. The organizer will freeze exact compiler
 and dependency image digests before formal release.
+
+## Binary mode
+
+The v0.6.1 SDK automatically selects the organizer-specified codec from
+CDO_TRANSPORT. The C++ public methods and manifest do not change.
+Use --transport binary on the organizer test command to select the new
+codec. stdout is reserved for the selected protocol. See
+[BINARY_TRANSPORT.md](BINARY_TRANSPORT.md) for frame format and limits.

@@ -2,6 +2,11 @@
 // Header-only C++17 participant SDK. No MPI or organizer-side data dependency.
 #include <nlohmann/json.hpp>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <cmath>
+#include <limits>
+#include <utility>
 #include <iostream>
 #include <map>
 #include <optional>
@@ -27,14 +32,93 @@ struct ReceiveResult {
 class Agent {
     std::uint64_t request_id_=0;
     bool finished_=false;
-    Json call(const char* op, Json args=Json::object()) {
+    static constexpr std::size_t MAX_FRAME=2*1024*1024, MAX_META=65536, MAX_BATCH=2048;
+    const bool binary_=[]{const char* e=std::getenv("CDO_TRANSPORT"); return e && std::string(e)=="binary";}();
+    static void put_u32(std::string& s,std::uint32_t x){
+        for(int i=0;i<4;++i)s.push_back(static_cast<char>((x>>(8*i))&255));
+    }
+    static std::uint32_t get_u32(const std::string& s,size_t offset){
+        std::uint32_t x=0;for(int i=0;i<4;++i)x|=std::uint32_t(static_cast<unsigned char>(s.at(offset+i)))<<(8*i);
+        return x;
+    }
+    static std::string read_exact(size_t n){
+        std::string s(n,'\0');
+        if(n && !std::cin.read(s.data(),static_cast<std::streamsize>(n)))
+            throw std::runtime_error("Incomplete binary frame");
+        return s;
+    }
+    static void append_double(std::string& s,double x){
+        static_assert(sizeof(double)==8 && std::numeric_limits<double>::is_iec559,"IEEE754 binary64 required");
+        if(!std::isfinite(x))throw std::runtime_error("Non-finite numeric payload");
+        std::uint64_t u;std::memcpy(&u,&x,8);
+        for(int i=0;i<8;++i)s.push_back(static_cast<char>((u>>(8*i))&255));
+    }
+    static double get_double(const std::string& s,size_t offset){
+        std::uint64_t u=0;for(int i=0;i<8;++i)u|=std::uint64_t(static_cast<unsigned char>(s.at(offset+i)))<<(8*i);
+        double x;std::memcpy(&x,&u,8);
+        if(!std::isfinite(x))throw std::runtime_error("Non-finite binary response");
+        return x;
+    }
+    static size_t shape_count(const std::vector<size_t>& shape){
+        if(shape.empty()||shape.size()>2||(shape.size()==2&&shape[0]>MAX_BATCH))
+            throw std::runtime_error("Invalid binary shape");
+        size_t count=1;
+        for(size_t k:shape){
+            if(!k||k>(MAX_FRAME/8)/count)throw std::runtime_error("Binary shape exceeds limit");
+            count*=k;
+        }
+        return count;
+    }
+    Json exchange_binary(Json meta,const std::string& field,const std::vector<size_t>& shape,const std::string& payload){
+        if(!field.empty()){
+            if(shape_count(shape)*8!=payload.size())throw std::runtime_error("Invalid binary payload length");
+            meta["_f64"]={{"field",field},{"shape",shape}};
+        }
+        auto raw=meta.dump();
+        if(raw.empty()||raw.size()>MAX_META||12+raw.size()+payload.size()>MAX_FRAME)
+            throw std::runtime_error("Binary frame exceeds limit");
+        std::string header="CDO1";put_u32(header,static_cast<std::uint32_t>(raw.size()));put_u32(header,static_cast<std::uint32_t>(payload.size()));
+        std::cout.write(header.data(),header.size());std::cout.write(raw.data(),raw.size());
+        std::cout.write(payload.data(),payload.size());std::cout.flush();
+        auto h=read_exact(12);
+        if(h.substr(0,4)!="CDO1")throw std::runtime_error("Invalid binary magic");
+        auto m=get_u32(h,4),p=get_u32(h,8);
+        if(!m||m>MAX_META||12+std::uint64_t(m)+p>MAX_FRAME)throw std::runtime_error("Binary frame exceeds limit");
+        auto response=Json::parse(read_exact(m));
+        auto data=read_exact(p);
+        if(response.contains("_f64")){
+            auto spec=response.at("_f64");response.erase("_f64");
+            auto f=spec.at("field").get<std::string>();
+            auto dims=spec.at("shape").get<std::vector<size_t>>();
+            size_t count=shape_count(dims);
+            if(count*8!=data.size()||!response.at("ok").get<bool>())throw std::runtime_error("Invalid binary response");
+            auto& result=response.at("result");
+            if(f=="values"&&dims.size()==1&&!result.contains("values")){
+                std::vector<double> values(count);
+                for(size_t i=0;i<count;++i)values[i]=get_double(data,8*i);
+                result["values"]=std::move(values);
+            }else if(f=="message.vectors"&&dims.size()==2&&dims[1]==static_cast<size_t>(dimension)){
+                auto& msg=result.at("message");
+                if(msg.at("kind")!="vectors"||msg.contains("vectors"))throw std::runtime_error("Invalid binary message");
+                Population values(dims[0],Vector(dims[1]));
+                size_t i=0;for(auto& row:values)for(auto& v:row)v=get_double(data,8*i++);
+                msg["vectors"]=std::move(values);
+            }else throw std::runtime_error("Unexpected binary response array");
+        }else if(p)throw std::runtime_error("Unexpected binary payload");
+        return response;
+    }
+    Json call(const char* op, Json args=Json::object(),const std::string& field="",const std::vector<size_t>& shape={},const std::string& payload="") {
         if(finished_) throw std::runtime_error("Agent has finished");
         args["id"]=++request_id_;
         args["op"]=op;
-        std::cout<<args.dump()<<'\n'<<std::flush;
-        std::string line;
-        if(!std::getline(std::cin,line)) throw std::runtime_error("Evaluator closed connection");
-        auto response=Json::parse(line);
+        Json response;
+        if(binary_)response=exchange_binary(std::move(args),field,shape,payload);
+        else{
+            std::cout<<args.dump()<<'\n'<<std::flush;
+            std::string line;
+            if(!std::getline(std::cin,line)) throw std::runtime_error("Evaluator closed connection");
+            response=Json::parse(line);
+        }
         if(response.at("id").get<std::uint64_t>()!=request_id_) throw std::runtime_error("Response ID mismatch");
         if(!response.at("ok").get<bool>()) throw std::runtime_error(response.value("error","Protocol error"));
         auto result=response.at("result");
@@ -42,6 +126,16 @@ class Agent {
         if(result.contains("sent_events")) sent_events=result.at("sent_events").get<std::uint64_t>();
         if(result.contains("sent_individuals")) sent_individuals=result.at("sent_individuals").get<std::uint64_t>();
         return result;
+    }
+    Json call_population(const char* op,Json args,const std::string& field,const Population& points){
+        if(!binary_){args[field]=points;return call(op,std::move(args));}
+        const std::vector<size_t> shape{points.size(),static_cast<size_t>(dimension)};
+        std::string data;data.reserve(8*shape_count(shape));
+        for(const auto& row:points){
+            if(row.size()!=static_cast<size_t>(dimension))throw std::runtime_error("Invalid vector dimension");
+            for(double v:row)append_double(data,v);
+        }
+        return call(op,std::move(args),field,shape,data);
     }
 public:
     int node_id=0,node_count=0,dimension=0;
@@ -68,11 +162,11 @@ public:
     bool budget_reached() const {return fes>=max_fes;}
     Json status(){return call("status");}
     std::vector<double> evaluate_batch(const Population& points){
-        return call("evaluate",{{"points",points}}).at("values").get<std::vector<double>>();
+        return call_population("evaluate",Json::object(),"points",points).at("values").get<std::vector<double>>();
     }
     double evaluate(const Vector& x){return evaluate_batch(Population{x}).at(0);}
     bool send_vectors(int peer,const Population& points,int tag=0){
-        return call("send_vectors",{{"peer",peer},{"tag",tag},{"vectors",points}}).at("delivered").get<bool>();
+        return call_population("send_vectors",{{"peer",peer},{"tag",tag}},"vectors",points).at("delivered").get<bool>();
     }
     bool send_scalar(int peer,double value,int tag=0){
         return call("send_scalar",{{"peer",peer},{"tag",tag},{"value",value}}).at("delivered").get<bool>();
@@ -91,6 +185,13 @@ public:
         return result;
     }
     ReceiveResult poll(std::optional<int> peer=std::nullopt,std::optional<int> tag=std::nullopt){return receive(peer,tag,false);}
-    void finish(const Vector& x){call("finish",{{"x",x}});finished_=true;}
+    void finish(const Vector& x){
+        if(binary_){
+            if(x.size()!=static_cast<size_t>(dimension))throw std::runtime_error("Invalid final dimension");
+            std::string data;data.reserve(8*x.size());for(double v:x)append_double(data,v);
+            call("finish",Json::object(),"x",{x.size()},data);
+        }else call("finish",{{"x",x}});
+        finished_=true;
+    }
 };
 }

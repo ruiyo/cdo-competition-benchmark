@@ -1,7 +1,8 @@
-"""Participant SDK for cdo.agent.jsonl.v1 (Python 3, standard library only)."""
+"""Participant SDK: unchanged API, JSONL or CDO1 float64 transport."""
 from __future__ import annotations
 import json
 import sys
+import os
 
 class ProtocolError(RuntimeError):
     pass
@@ -9,6 +10,10 @@ class ProtocolError(RuntimeError):
 class Agent:
     def __init__(self):
         self._id=0
+        self._binary=os.environ.get('CDO_TRANSPORT','jsonl')=='binary'
+        if self._binary:
+            import cdo_wire
+            self._wire=cdo_wire
         info=self._call('hello')
         if info.get('api')!='cdo.agent.jsonl.v1':
             raise ProtocolError('Unsupported agent API')
@@ -29,12 +34,22 @@ class Agent:
     def _call(self,op,**kwargs):
         self._id+=1
         request={'id':self._id,'op':op,**kwargs}
-        sys.stdout.write(json.dumps(request,separators=(',',':'),allow_nan=False)+'\n')
-        sys.stdout.flush()
-        line=sys.stdin.readline()
-        if not line:
-            raise ProtocolError('Evaluator closed the connection')
-        response=json.loads(line)
+        if self._binary:
+            field={'evaluate':'points','send_vectors':'vectors','finish':'x'}.get(op)
+            values=request.pop(field) if field else None
+            w=self._wire
+            sys.stdout.buffer.write(w.pack(request,field,values))
+            sys.stdout.buffer.flush()
+            header=w.read_exact(sys.stdin.buffer,w.HEADER.size,allow_eof=True)
+            if header is None: raise ProtocolError('Evaluator closed the connection')
+            m,p=w.lengths(header)
+            response=w.restore_response(*w.unpack(header,w.read_exact(sys.stdin.buffer,m),w.read_exact(sys.stdin.buffer,p)))
+        else:
+            sys.stdout.write(json.dumps(request,separators=(',',':'),allow_nan=False)+'\n')
+            sys.stdout.flush()
+            line=sys.stdin.readline()
+            if not line: raise ProtocolError('Evaluator closed the connection')
+            response=json.loads(line)
         if response.get('id')!=self._id:
             raise ProtocolError('Mismatched response id')
         if not response.get('ok'):
@@ -52,14 +67,14 @@ class Agent:
         return self.evaluate_batch([x])[0]
 
     def evaluate_batch(self,points):
-        return self._call('evaluate',points=[[float(v) for v in x] for x in points])['values']
+        return self._call('evaluate',points=points if self._binary else [[float(v) for v in x] for x in points])['values']
 
     def status(self):
         return self._call('status')
 
     def send_vectors(self,peer,vectors,tag=0):
         """One send event plus len(vectors) logical individuals."""
-        return self._call('send_vectors',peer=peer,tag=tag,vectors=[[float(x) for x in v] for v in vectors])['delivered']
+        return self._call('send_vectors',peer=peer,tag=tag,vectors=vectors if self._binary else [[float(x) for x in v] for v in vectors])['delivered']
 
     def send_scalar(self,peer,value,tag=0):
         """One scalar-only send event, no individuals."""
@@ -74,7 +89,7 @@ class Agent:
 
     def finish(self,x):
         """Submit the node's final decision. Return from your program afterwards."""
-        return self._call('finish',x=[float(v) for v in x])
+        return self._call('finish',x=x if self._binary else [float(v) for v in x])
 
 def log(*args,**kwargs):
     print(*args,file=sys.stderr,**kwargs)

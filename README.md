@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — resource validation preview v0.6
+# CDO Competition Benchmark — binary transport preview v0.6.1
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -52,15 +52,25 @@ broker as other submissions. The new workflow checks source replay and all 28
 original cases against the unchanged row oracle, and measures 20/40/81-node Docker
 runs, increasing FE budgets, and timeout/memory/frame rejection.
 See [resource study](docs/RESOURCE_STUDY.md) and Actions. Full 3,000,000-FE
-performance is not measured. The v0.5 images and public JSONL contract are unchanged.
+performance is not measured. The v0.6.1 images and public JSONL contract are unchanged.
+
+## High-performance transport (v0.6.1 preview)
+
+V0.6 passed the CCSA-DES reconstruction replay, numerical oracle comparison and
+20/40/81-node Docker resource tests. V0.6.1 adds a binary float64 array codec
+under the unchanged public SDK API. JSONL remains the compatibility default;
+the organizer selects --transport binary for binary execution. Do not claim
+performance gains or formal-budget completion before the new Actions results.
+See [binary transport and budget study](docs/BINARY_TRANSPORT.md).
 
 ## Remaining stages
 
-1. Complete CCSA SDK source-replay, oracle, resource and regression acceptance.
-2. Measure bottlenecks and determine formal-budget feasibility.
-3. Confirm author-original CCSA-DES code if available and run longer comparisons.
+1. Verify new/old codec parity, malformed-frame handling and previous regression tests.
+2. Measure 100,000 FEs/node; advance to 1,000,000 and 3,000,000 only when measured
+   throughput passes conservative runtime gates. Archive skipped/failed states honestly.
+3. Improve throughput if necessary; perform longer comparisons on both baselines.
 4. Private Codabench integration, official worker limits and security review.
-5. Final evaluation rules, hidden problem design and competition release.
+5. Final scoring, hidden problem design and competition release.
 
 The Docker prototype is not a certified adversarial sandbox. The original benchmark
 remains unchanged apart from the previously documented F11 correction.

@@ -1,6 +1,6 @@
 # CDO competition — Participant Technical Guide
 
-**Development release 0.6-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
+**Development release 0.6.1-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
 
 This guide is the participant-facing technical contract. It explains how to
 implement, package and locally test an algorithm without editing the organizer's
@@ -236,7 +236,7 @@ For the isolated development backend, install Docker separately and ensure
 your user can run the Docker CLI. Build the organizer-controlled runtime:
 
     docker build -f docker/agent-python.Dockerfile \
-        -t cdo-agent-python:0.5 .
+        -t cdo-agent-python:0.6.1 .
 
     python3 tools/rpc_competition.py \
         --submission examples/rpc_neighbor_search \
@@ -245,7 +245,7 @@ your user can run the Docker CLI. Build the organizer-controlled runtime:
 
 For an isolated C++ submission, build the C++ image and use the same evaluator:
 
-    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.5 .
+    docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.1 .
     python3 tools/rpc_competition.py \
         --submission examples/rpc_cpp_search \
         --plan test_plans/rpc_docker_acceptance.json \
@@ -313,7 +313,7 @@ The local test-plan timeout applies to each run including startup. C++ compilati
 
 - 0.5: C++17 SDK, NumPy 2.2.6, isolated C++ compilation, and MASOIE SDK compatibility adapter. Consult the multilingual workflow for actual acceptance status.
 
-- 0.6-preview: recovered CCSA-DES research implementation, vectorized organizer oracle and resource profiling. The public protocol, submission format and v0.5 image tags are unchanged. Consult the actual validation reports.
+- 0.6-preview: recovered CCSA-DES research implementation, vectorized organizer oracle and resource profiling. The V0.6 preview retained the public protocol, submission format and the V0.5 runtime images. Consult the actual validation reports.
 
 Current limitations: Python and C++17 are the only isolated runtimes; formal-budget throughput, adversarial security hardening, additional languages/dependencies, author-original CCSA-DES verification (the recovered research reconstruction is distinct), baseline scientific equivalence, archive ingestion, Codabench and public leaderboard rules are not yet accepted. The Docker controls reduce direct
 access but do not prove that containers are a sufficient public security
@@ -324,3 +324,25 @@ reports in the repository before using a development release.
 ## 10. Engineering profiling and baseline examples
 
 Per-run profile JSON records wall time, total FEs, throughput, serialized request/response traffic, oracle/JSON processing times and sampled resource indicators. These are engineering diagnostics, not ranking metrics. See [resource study](RESOURCE_STUDY.md). The recovered CCSA-DES adapter at baselines/ccsa_des_sdk uses only the public Python SDK; see [baseline provenance](../baselines/README.md). Formal budgets and resource limits remain provisional.
+
+## 11. Optional binary transport (v0.6.1 preview)
+
+The public methods, return values and submission manifest stay unchanged.
+The organizer may select the CDO1 binary codec using --transport binary;
+the default is jsonl during compatibility validation. The runtime selects
+the codec through CDO_TRANSPORT. Participants must not override this value
+or write unrelated output to stdout. Python and C++ SDKs handle framing
+automatically. See [binary transport](BINARY_TRANSPORT.md) for the exact
+wire format and resource limits. Use the same SDK source as before with
+the 0.6.1 runtime images. NumPy is required for Python binary mode.
+
+Transport bytes are engineering diagnostics, not communication score.
+The broker's mailbox quota is now based on a common logical float64 payload
+size plus 128 bytes per message for either codec, rather than JSON text
+size. The per-wire 2 MiB frame limit still applies. Very large batches
+may therefore fit in binary mode but not JSONL. Do not compare formal
+submissions under different organizer transport policies. All FE, objective,
+consensus and logical communication rules are unchanged.
+
+The new tests compare identical submissions and plans; actual performance
+and acceptance are recorded in Actions rather than assumed.

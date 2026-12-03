@@ -46,11 +46,25 @@ def tag_value(x):
     return x
 
 def vector(x, d, bounds=None):
+    if isinstance(x,np.ndarray):
+        require(x.ndim==1 and x.shape[0]==d,'Invalid vector dimension')
+        require(np.isfinite(x).all(),'Expected finite numeric payload')
+        if bounds: require(np.all((x>=bounds[0]) & (x<=bounds[1])),'Vector outside search bounds')
+        return x
     require(isinstance(x, list) and len(x) == d, 'Invalid vector dimension')
     v = [number(t) for t in x]
     if bounds:
         require(all(bounds[0] <= t <= bounds[1] for t in v), 'Vector outside search bounds')
     return v
+
+def population_array(points,d,bounds=None):
+    if isinstance(points,np.ndarray):
+        require(points.ndim==2 and points.shape[1]==d and 1<=len(points)<=MAX_BATCH,'Invalid batch shape')
+        require(np.isfinite(points).all(),'Expected finite numeric payload')
+        if bounds: require(np.all((points>=bounds[0]) & (points<=bounds[1])),'Vector outside search bounds')
+        return points
+    require(isinstance(points,list) and 1<=len(points)<=MAX_BATCH,'Invalid batch size')
+    return np.asarray([vector(x,d,bounds) for x in points],dtype=np.float64)
 
 class LocalOracle(Protocol):
     n: int
@@ -97,6 +111,7 @@ class Session:
         self.changed = [asyncio.Event() for _ in range(self.n)]
         self.profile={'requests':{},'request_bytes':0,'response_bytes':0,
                       'json_decode_seconds':0.0,'json_encode_seconds':0.0,
+                      'binary_decode_seconds':0.0,'binary_encode_seconds':0.0,
                       'oracle_compute_seconds':0.0,'max_queued_payload_bytes':0,
                       'min_host_mem_available_kib':None}
 
@@ -147,8 +162,7 @@ class Session:
             return self.status(i)
         if op=='evaluate':
             p=r['points']
-            require(isinstance(p,list) and 1<=len(p)<=MAX_BATCH,'Invalid evaluation batch size')
-            points=[vector(x,self.d,self.oracle.bounds) for x in p]
+            points=population_array(p,self.d,self.oracle.bounds)
             require(self.fes[i]+len(points)<=MAX_FES_COUNTER,'FE counter overflow')
             start=time.perf_counter()
             values=self.oracle.evaluate(i,points)
@@ -158,9 +172,7 @@ class Session:
         if op in ('send_vectors','send_scalar'):
             j=self.peer(i,r['peer']); tag=tag_value(r['tag'])
             if op=='send_vectors':
-                data=r['vectors']
-                require(isinstance(data,list) and 1<=len(data)<=MAX_BATCH,'Invalid message batch size')
-                data=[vector(x,self.d) for x in data]
+                data=population_array(r['vectors'],self.d)
                 message={'sender':i,'tag':tag,'kind':'vectors','vectors':data}
                 count=len(data)
             else:
@@ -169,7 +181,9 @@ class Session:
             # No delivery and no charge if the target already submitted its final solution.
             if self.final[j] is not None:
                 return {'delivered':False,**self.status(i)}
-            size=len(json.dumps(message,allow_nan=False,separators=(',',':')).encode())
+            # Transport-independent logical mailbox quota, not a score.
+            # Both codecs store the same float64 arrays in the broker.
+            size=128+8*(count*self.d if op=='send_vectors' else 1)
             require(size<=MAX_FRAME-1024,'Message exceeds response frame limit')
             require(len(self.mail[j])<MAX_QUEUE_MESSAGES and self.bytes[j]+size<=MAX_QUEUE_BYTES
                     and sum(self.bytes)+size<=MAX_TOTAL_QUEUE_BYTES,

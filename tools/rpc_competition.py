@@ -27,8 +27,10 @@ from common import ROOT, DEFAULT_WORK, write_json
 from competition import load_plan, evaluate, read_json
 from standard_dataset import Legacy2025Dataset
 from agent_protocol import API, MAX_FRAME, Session, require
+sys.path.insert(0,str(ROOT/'sdk/python'))
+import cdo_wire as wire
 
-IMAGES = {'python':'cdo-agent-python:0.5','cpp':'cdo-agent-cpp:0.5'}
+IMAGES = {'python':'cdo-agent-python:0.6.1','cpp':'cdo-agent-cpp:0.6.1'}
 MAX_BINARY_BYTES = 32 * 1024 * 1024
 COMPILE_TIMEOUT = 180
 MAX_SUBMISSION_BYTES = 32 * 1024 * 1024
@@ -88,10 +90,10 @@ def docker_limits(name,memory,pids,scratch):
             '-e','OMP_NUM_THREADS=1','-e','OPENBLAS_NUM_THREADS=1',
             '-e','MKL_NUM_THREADS=1','-e','NUMEXPR_NUM_THREADS=1']
 
-def command(backend,stage,submission,artifact,name):
+def command(backend,stage,submission,artifact,name,transport):
     lang=submission['language']
     if backend=='docker':
-        prefix=docker_limits(name,'128m',32,'16m')+[
+        prefix=docker_limits(name,'128m',32,'16m')+['-e','CDO_TRANSPORT='+transport,
             '--mount',f'type=bind,src={stage},dst=/submission,readonly',
             '--workdir','/submission']
         if lang=='python':
@@ -137,10 +139,10 @@ async def compile_cpp(stage,submission,temp,backend,log):
     artifact.chmod(0o555)
     return artifact
 
-def child_env():
+def child_env(transport='jsonl'):
     # This is hygiene, not isolation; process mode can still read host files.
     return {'PATH':os.environ.get('PATH','/usr/bin:/bin'),'LANG':'C.UTF-8',
-            'HOME':'/tmp','PYTHONPATH':str(ROOT/'sdk/python'),
+            'HOME':'/tmp','PYTHONPATH':str(ROOT/'sdk/python'),'CDO_TRANSPORT':transport,
             'PYTHONDONTWRITEBYTECODE':'1','PYTHONUNBUFFERED':'1',
             'OMP_NUM_THREADS':'1','OPENBLAS_NUM_THREADS':'1','MKL_NUM_THREADS':'1','NUMEXPR_NUM_THREADS':'1'}
 
@@ -163,37 +165,73 @@ async def drain_stderr(stream,path):
             if kept<MAX_LOG_BYTES:
                 data=data[:MAX_LOG_BYTES-kept];f.write(data);kept+=len(data)
 
-async def serve(proc,node,session,log_path):
+def json_array_default(x):
+    if isinstance(x,np.ndarray): return x.tolist()
+    if isinstance(x,np.generic): return x.item()
+    raise TypeError('Unexpected object in response')
+
+async def read_request(stream,session,transport):
+    if transport=='binary':
+        try:
+            header=await stream.readexactly(wire.HEADER.size)
+        except asyncio.IncompleteReadError as e:
+            if not e.partial: return None
+            raise ValueError('Incomplete binary header') from None
+        m,p=wire.lengths(header)
+        try:
+            raw=await stream.readexactly(m)
+            payload=await stream.readexactly(p)
+        except asyncio.IncompleteReadError:
+            raise ValueError('Incomplete binary frame') from None
+        start=time.perf_counter()
+        request=wire.request(*wire.unpack(header,raw,payload),session.d)
+        session.profile['binary_decode_seconds']+=time.perf_counter()-start
+        size=len(header)+m+p
+    else:
+        line=await stream.readline()
+        if not line: return None
+        require(len(line)<=MAX_FRAME and line.endswith(b'\n'),'Oversized or incomplete protocol frame')
+        start=time.perf_counter()
+        request=json.loads(line,parse_constant=reject_constant,object_pairs_hook=unique_keys)
+        session.profile['json_decode_seconds']+=time.perf_counter()-start
+        size=len(line)
+    session.profile['request_bytes']+=size
+    return request,size
+
+def encode_response(response,session,transport):
+    start=time.perf_counter()
+    if transport=='binary':
+        encoded=wire.pack(*wire.response_parts(response))
+        session.profile['binary_encode_seconds']+=time.perf_counter()-start
+    else:
+        encoded=(json.dumps(response,allow_nan=False,separators=(',',':'),default=json_array_default)+'\n').encode()
+        session.profile['json_encode_seconds']+=time.perf_counter()-start
+    require(len(encoded)<=MAX_FRAME,'Response exceeds frame limit')
+    session.profile['response_bytes']+=len(encoded)
+    return encoded
+
+async def serve(proc,node,session,log_path,transport):
     stderr=asyncio.create_task(drain_stderr(proc.stderr,log_path))
     expected_id=1
     try:
         while True:
-            line=await proc.stdout.readline()
-            if not line: break
-            require(len(line)<=MAX_FRAME and line.endswith(b'\n'),'Oversized or incomplete protocol frame')
-            decode_start=time.perf_counter()
-            req=json.loads(line,parse_constant=reject_constant,object_pairs_hook=unique_keys)
-            session.profile['json_decode_seconds']+=time.perf_counter()-decode_start
-            session.profile['request_bytes']+=len(line)
+            incoming=await read_request(proc.stdout,session,transport)
+            if incoming is None: break
+            req,size=incoming
             require(isinstance(req,dict) and type(req.get('id')) is int and req['id']==expected_id,
                     'Requests must have sequential integer ids starting at 1')
             expected_id+=1
             try:
-                result=await session.request(node,req,len(line))
+                result=await session.request(node,req,size)
                 ops=session.profile['requests'];op=req['op'];ops[op]=ops.get(op,0)+1
                 response={'id':req['id'],'ok':True,'result':result}
             except ValueError as e:
-                # A malformed or forbidden request fails the entire run. No
-                # successful score can be produced after a protocol violation.
-                proc.stdin.write((json.dumps({'id':req['id'],'ok':False,'error':str(e)})+'\n').encode())
+                # A protocol violation invalidates the whole run.
+                proc.stdin.write(encode_response({'id':req['id'],'ok':False,'error':str(e)},session,transport))
                 await proc.stdin.drain()
                 raise
-            encode_start=time.perf_counter()
-            encoded=(json.dumps(response,allow_nan=False,separators=(',',':'))+'\n').encode()
-            session.profile['json_encode_seconds']+=time.perf_counter()-encode_start
-            session.profile['response_bytes']+=len(encoded)
-            require(len(encoded)<=MAX_FRAME,'Response exceeds frame limit')
-            proc.stdin.write(encoded);await proc.stdin.drain()
+            proc.stdin.write(encode_response(response,session,transport))
+            await proc.stdin.drain()
         rc=await proc.wait()
         require(rc==0,f'Agent {node} exited with code {rc}')
         require(session.final[node] is not None,f'Agent {node} exited without submitting a solution')
@@ -237,7 +275,7 @@ async def sample_host_memory(session):
             pass
         await asyncio.sleep(.5)
 
-async def execute(session,stage,submission,artifact,backend,logdir,timeout):
+async def execute(session,stage,submission,artifact,backend,logdir,timeout,transport):
     procs=[];names=[];tasks=[]
     token='cdo-'+uuid.uuid4().hex[:16]
     logdir.mkdir(parents=True,exist_ok=True)
@@ -245,12 +283,12 @@ async def execute(session,stage,submission,artifact,backend,logdir,timeout):
         for node in range(session.n):
             name=f'{token}-{node}'
             if backend=='docker': names.append(name)
-            p=await asyncio.create_subprocess_exec(*command(backend,stage,submission,artifact,name),
+            p=await asyncio.create_subprocess_exec(*command(backend,stage,submission,artifact,name,transport),
                   stdin=asyncio.subprocess.PIPE,stdout=asyncio.subprocess.PIPE,
                   stderr=asyncio.subprocess.PIPE,limit=MAX_FRAME+1,cwd=stage,
-                  env=child_env() if backend=='process' else None,start_new_session=True)
+                  env=child_env(transport) if backend=='process' else None,start_new_session=True)
             procs.append(p)
-            tasks.append(asyncio.create_task(serve(p,node,session,logdir/f'node_{node:03d}.stderr.log')))
+            tasks.append(asyncio.create_task(serve(p,node,session,logdir/f'node_{node:03d}.stderr.log',transport)))
         await asyncio.gather(*tasks)
     monitor=asyncio.create_task(sample_host_memory(session))
     try:
@@ -314,7 +352,7 @@ def test(args):
                     start=time.monotonic();cpu_start=time.process_time()
                     try:
                         session=Session(dataset.create_local_oracle(case),seed,plan['max_fes_per_node'],plan['termination'])
-                        asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds']))
+                        asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds'],args.transport))
                         record=make_record(dataset,case,seed,plan,session,time.monotonic()-start,out/(stem+'.csv'))
                         write_json(out/(stem+'.native.json'),record)
                         entry.update(evaluate(dataset,plan,case,seed,record,out/(stem+'.csv')))
@@ -327,7 +365,7 @@ def test(args):
                         wall=time.monotonic()-start
                         profile={'schema':'cdo.profile.v1','algorithm_id':submission['algorithm_id'],
                                  'case':case,'seed':seed,'nodes':session.n,'budget':session.budget,
-                                 'backend':args.backend,'status':entry['status'],'wall_seconds':wall,
+                                 'backend':args.backend,'transport':args.transport,'status':entry['status'],'wall_seconds':wall,
                                  'organizer_cpu_seconds':time.process_time()-cpu_start,
                                  'organizer_peak_rss_kib_since_process_start':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                                  'fes_total':sum(session.fes),'evaluations_per_wall_second':sum(session.fes)/max(wall,1e-12),
@@ -345,7 +383,7 @@ def test(args):
         ok=count==len(plan['cases'])*len(plan['seeds'])
         write_json(out/'summary.json',{'schema':'cdo.evaluation.v1','status':'pass' if ok else 'fail',
                    'algorithm_id':submission['algorithm_id'],'dataset':dataset.identity,
-                   'backend':args.backend,'language':submission['language'],'trust_model':trust,'passed_runs':count,'total_runs':len(rows),
+                   'backend':args.backend,'transport':args.transport,'language':submission['language'],'trust_model':trust,'passed_runs':count,'total_runs':len(rows),
                    'scientific_performance_validated':False})
         return 0 if ok else 1
     except Exception as e:
@@ -359,6 +397,7 @@ def main():
     p.add_argument('--plan',type=Path,required=True)
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--backend',choices=('docker','process'),default='docker')
+    p.add_argument('--transport',choices=('jsonl','binary'),default='jsonl',help='Organizer-selected codec; JSONL remains the compatibility default')
     return test(p.parse_args())
 
 if __name__=='__main__': raise SystemExit(main())
