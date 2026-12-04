@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — candidate ranking and calibration v0.8
+# CDO Competition Benchmark — Codabench deployment preflight v0.8.1
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -120,6 +120,24 @@ job is triggered. Candidate rankings never alter the SDK evaluator,
 Codabench diagnostic scores, or official contest policy.
 
 See [ranking and calibration guide](docs/RANKING_CALIBRATION.md).
+
+## V0.8.1 official deployment preflight
+
+V0.8 calibration passed all 24 runs, independent report verification and six
+candidate rankings (Actions 47246023053). MASOIE F1/seed 2026 completed
+3,000,300 FEs/node in 747.01 seconds (Actions 47246023019), complementing
+the earlier CCSA-DES F1 full-budget test. The formal study matrix remains
+incomplete.
+
+The deployment track now takes priority in parallel. A standalone
+result-only Worker probe uses the official default image/queue, measures
+visible resources and fixed local IPC, and never executes participant code.
+Build with codabench/build_probe_bundle.py; see
+[deployment runbook](docs/CODABENCH_DEPLOYMENT.md). The GitHub preflight
+builds and checks the probe and adapter without publishing images.
+Actual official platform import, worker report and approved evaluator
+endpoint still require the organizer's authenticated account and service
+operator. No public launch has taken place.
 
 ## Remaining stages
 

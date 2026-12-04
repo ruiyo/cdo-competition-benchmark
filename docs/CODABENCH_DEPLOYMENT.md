@@ -1,0 +1,159 @@
+# V0.8.1 Codabench 部署手册 / Deployment runbook
+
+Status: deployment preflight. A private engineering probe is not the
+released competition. The actual Codabench account, platform import,
+hosted queue and evaluation endpoint have not yet been verified.
+
+## 1. Stage A: real default-queue probe
+
+Use the existing official Codabench service at https://www.codabench.org/.
+There is no need to install a Codabench server, SLURM, Docker Desktop,
+or an additional compute cluster for this stage.
+
+Obtain the two ZIP files from the private GitHub Actions artifact
+cdo-deployment-preflight-v081 (probe/ directory), or generate them:
+    
+    python3 codabench/build_probe_bundle.py --output work/deployment/probe
+
+1. Sign into the organizer's Codabench account. In Benchmarks > Management,
+   choose Upload. Upload CDO_Worker_Probe_v081.zip as a complete ZIP.
+2. Open the created competition. In Edit > Details, verify Publish is
+   unchecked, registration is manual, and the queue and image use platform
+   defaults. Do not publish this diagnostic benchmark.
+3. In Phases verify the private phase is active, has its single task, and
+   accepts results only. Execution limit is 120 seconds; this is a
+   requested test limit, not proof of a platform maximum.
+4. As organizer (or an explicitly approved tester), open My Submissions.
+   Upload the separate CDO_Probe_Submission.zip. Do not upload the competition
+   ZIP here. This submission contains only a fixed marker, no executable code.
+5. Inspect submission status and logs. In the completed submission's output
+   download the scoring output archive and locate worker_report.json;
+   if output download is unavailable, retrieve the CDO_WORKER_PROBE_PASS
+   log line as organizer. Retain the benchmark URL, submission ID, queue,
+   selected image, report, and any platform error.
+6. A local test or successful import alone is not a hosted-worker pass.
+   Record actual platform execution and score output.
+
+The probe uses the documented result-only scoring layout /app/input/res
+and /app/output, with no ingestion program. It executes only an organizer
+Python script and a constant child command. It reads standard cgroup and
+resource-limit fields, counts visible CPUs, and uses a local socketpair.
+It checks only existence/type of the approved bridge endpoint, without
+connecting. It does not enumerate host files, inspect credentials, dump
+environment variables, launch nested Docker, test namespace escapes, or
+execute code from the submitted ZIP.
+
+Report values: null in JSON or -1 in score columns means unknown/unlimited,
+not zero resources. Visible CPU affinity, cgroup quota, memory and PID
+limits may be incomplete or constrained by parent cgroups. Tool presence
+(g++, OpenSSL, MPI) does not certify compilation or runtime compatibility.
+A working socketpair/child process does not establish node isolation.
+The scoring-container probe is not a test of ingestion-container mounts.
+Bridge path absent is expected on an unmodified default worker, not a
+reason to bypass isolation.
+
+## 2. Stage B: administrator-approved worker integration
+
+Contact the service team using https://docs.codabench.org/latest/contact-us/
+and request:
+- approved CPU queue and actual CPU, RAM, PID, timeout, concurrency and
+  storage limits; allowed workload and quota for long experiments;
+- supported container image registry and authentication for private images;
+- whether an approved narrow Unix socket mount is possible exclusively for
+  this competition's trusted ingestion container;
+- whether the operator can run a trusted CDO bridge and dedicated Docker
+  isolated agent runtime on the assigned worker, including supervision of
+  timeout, disconnect and resource cleanup.
+
+Do not request privileged participant containers or a mounted Docker socket.
+Do not assume the standard queue can run the existing Docker backend.
+If the narrow bridge is unsupported, obtain explicit approval for an
+alternative isolated backend or dedicated queue before implementation.
+Never silently replace independent isolation with ordinary host processes.
+
+## 3. Stage C: images and a deployment-specific bundle
+
+The preflight workflow builds and inspects the existing adapter image
+without publishing. Repository and package visibility must remain private
+unless the owner separately authorizes release. After the service operator
+confirms registry access, the authorized maintainer may push the approved
+adapter image and provide its registry digest to build_bundle.py --image.
+The worker-side Python and C++ images must also be installed on the
+approved host. No image should include hidden data or signing keys.
+
+Example for an authorized operator on an approved registry, not an
+instruction to make any package public:
+    
+    docker build -f docker/codabench-adapter.Dockerfile -t cdo-codabench-adapter:0.8.1 .
+    docker tag cdo-codabench-adapter:0.8.1 ghcr.io/ruiyo/cdo-codabench-adapter:0.8.1
+    docker push ghcr.io/ruiyo/cdo-codabench-adapter:0.8.1
+
+Authenticate through the registry's approved mechanism. Keep tokens out of
+source, CI logs, bundle and chat. Verify the package visibility and worker
+pull access, and retrieve the actual registry digest after publication.
+A local image ID is not a registry digest.
+
+The approved host operator checks out the pinned trusted repository,
+runs tools/prepare.py and tools/audit.py, builds both agent runtime
+images using the existing Dockerfiles, and creates a persistent Ed25519
+signing key outside the repository with owner-only permissions. See
+CODABENCH_PILOT.md for the exact commands and bridge launch. The key
+must never be stored in the platform bundle or artifact.
+
+Generate a single-case bundle on the trusted organizer machine with the
+matching public key, approved adapter registry digest, and queue vhost:
+
+    python3 codabench/build_bundle.py --profile single --output work/deployment/pilot --public-key /approved/keydir/public.pem --image APPROVED_IMAGE_AT_DIGEST --queue APPROVED_QUEUE_VHOST
+
+The uppercase values and path are placeholders supplied by the operator.
+The queue is its vhost, not its display name. If the operator approves
+the default queue explicitly, omit --queue. Never upload the old CI
+pilot bundle using an ephemeral private key that no longer exists.
+
+Run the bridge on the approved host under its dedicated service account,
+using test_plans/codabench_pilot.json and the matching persistent key.
+Only mount the endpoint directory at /run/cdo-pilot in the trusted
+ingestion container, not into node containers or scoring. Verify the
+UID/group and permissions with the operator. No Docker socket is exposed
+to submissions. Keep the bridge's network exposure local. The current
+bridge still needs production cancellation, workload authorization,
+job identity/replay prevention and adversarial review.
+
+Import the generated CDO_Codabench_Private_Pilot_v07.zip as a separate
+unpublished competition (do not overwrite the probe). Check the phase,
+approved queue, image, hidden diagnostics, code-submission mode, manual
+approval and endpoint. Upload rpc_numpy_search.zip and rpc_cpp_search.zip.
+Authorize execution manually. Expected F1/20-node/38-FE interface results
+from the verified GitHub pilot: each node 40 actual FEs; total 800;
+fitness 42182327.86597066; disagreement 16.65; logical communication
+cost mean 64. Use numerical tolerances when comparing different workers.
+Any failure or missing bridge must yield no valid score.
+
+## 4. Stage D: scale and release gates
+
+After the private single-case platform test passes, generate the matching
+multi profile and run the two language examples and both baseline adapters.
+The existing multi profile uses F1/F9/F17/F25, seeds 2026/2027,
+38 FE/node, 8 runs per submission. This is interface validation only.
+Then develop a resource-approved 10,000-FE platform profile and a formal
+budget shard. Do not raise the pilot's timeout/budget limits silently.
+Record actual 20/40/81-node resource use and failure handling. Keep
+the candidate ranking outside the platform until official scoring is frozen.
+
+Run the 168 formal baseline studies in parallel with platform integration,
+using the V0.8 sharded plan and a frozen evaluator/runtime. Do not make them
+a prerequisite for the private environment probe. Formal publication
+remains gated on actual hosted execution, resource allocation, hidden
+instances, bounded overshoot policy, scoring policy and isolation review.
+
+## Official documentation
+
+- https://docs.codabench.org/latest/Organizers/Benchmark_Creation/Getting-started-with-Codabench/
+- https://docs.codabench.org/latest/Organizers/Benchmark_Creation/Yaml-Structure/
+- https://docs.codabench.org/latest/Developers_and_Administrators/Submission-Docker-Container-Layout/
+- https://docs.codabench.org/latest/contact-us/
+
+The preflight artifacts are created by GitHub-hosted CI, not by official
+Codabench. Actual account operations require the organizer's authenticated
+session. No production deployment, image publication, or public release
+is implied by this commit.
