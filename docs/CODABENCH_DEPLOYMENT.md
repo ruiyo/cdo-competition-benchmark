@@ -241,3 +241,7 @@ and numerical/performance equivalence tests. The existing native Docker
 backend is not assumed to work inside the ordinary submission container.
 No public issue, email, image publication or permission change has been
 performed by recording these results.
+
+## V0.8.2 prioritized deployment adjustment
+
+The organizer chose to prioritize actual automatic optimization before production-level standards. A separate unpublished trusted-code-only mode runs ordinary SDK agent subprocesses within the existing worker, with bundled offline dependencies for the observed legacy image. It does not need the approved bridge for these cooperative tests. See [private hosted optimization](HOSTED_TRUSTED_OPTIMIZATION.md). This explicitly defers adversarial isolation and official rankings rather than certifying them. Only public data and organizer-owned/reviewed submissions are permitted. The existing isolated deployment route is retained for later external participants.

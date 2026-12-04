@@ -1,0 +1,137 @@
+name: CDO hosted trusted optimization bundle
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'codabench/trusted_*.py'
+      - 'codabench/build_trusted_bundle.py'
+      - 'test_plans/hosted_trusted_*.json'
+      - '.github/workflows/hosted-trusted-optimization.yml'
+permissions:
+  contents: read
+env:
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  NUMEXPR_NUM_THREADS: '1'
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare pinned data, baseline source and offline runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-numpy libeigen3-dev nlohmann-json3-dev
+          python3 tools/prepare.py
+          python3 tools/audit.py
+          python3 tools/prepare_baselines.py
+          mkdir -p work/wheels
+          python3 -m pip download --only-binary=:all: --platform manylinux2014_x86_64 --python-version 37 --implementation cp --abi cp37m --no-deps --dest work/wheels numpy==1.21.6
+      - name: Build both complete competition ZIPs
+        run: |
+          python3 -m py_compile codabench/trusted_runtime.py codabench/trusted_ingestion.py codabench/trusted_scoring.py codabench/build_trusted_bundle.py
+          python3 codabench/build_trusted_bundle.py --output work/hosted-bundles --numpy-wheel work/wheels/numpy-1.21.6-cp37-cp37m-*.whl
+          python3 - <<'PY'
+          import json,zipfile,io
+          from pathlib import Path
+          root=Path('work/hosted-bundles')
+          for name,budget in [('Smoke',10000),('Full',3000000)]:
+              with zipfile.ZipFile(root/f'CDO_Trusted_{name}_v082.zip') as z:
+                  assert z.testzip() is None
+                  cfg=json.loads(z.read('competition.yaml'))
+                  assert cfg['auto_run_submissions'] and not cfg['registration_auto_approve']
+                  assert not cfg['phases'][0]['accepts_only_result_submissions']
+                  for x in ('ingestion.zip','scoring.zip'):
+                      with zipfile.ZipFile(io.BytesIO(z.read(x))) as inner:
+                          assert inner.testzip() is None
+                          assert json.loads(inner.read('plan.json'))['max_fes_per_node']==budget
+                          assert 'vendor/python/numpy/__init__.py' in inner.namelist()
+                          assert 'Benchmarks/manifest.tsv' in inner.namelist()
+              print('PACKAGE_PASS',name,budget)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cdo-hosted-optimization-bundles-v082
+          path: work/hosted-bundles/
+          retention-days: 30
+          compression-level: 0
+  verify:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        algorithm: [CCSA_DES, MASOIE]
+    env:
+      ALGORITHM: ${{ matrix.algorithm }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cdo-hosted-optimization-bundles-v082
+          path: work/bundles
+      - name: Run actual optimization and scoring in legacy worker-shaped containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p work/pilot/{bundle,ingestion,scoring,submission,prediction,score}
+          python3 -m zipfile -e work/bundles/CDO_Trusted_Smoke_v082.zip work/pilot/bundle
+          python3 -m zipfile -e work/pilot/bundle/ingestion.zip work/pilot/ingestion
+          python3 -m zipfile -e work/pilot/bundle/scoring.zip work/pilot/scoring
+          python3 -m zipfile -e "work/bundles/${ALGORITHM}_Submission.zip" work/pilot/submission
+          chmod 777 work/pilot/prediction work/pilot/score
+          common=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges
+                  --user 65534:65534 --memory 3g --cpus 2 --pids-limit 256
+                  --tmpfs /tmp:rw,exec,nosuid,nodev,size=768m,mode=1777)
+          image=codalab/codalab-legacy:py37
+          docker run "${common[@]}" \
+            --mount "type=bind,src=$PWD/work/pilot/ingestion,dst=/app/program,readonly" \
+            --mount "type=bind,src=$PWD/work/pilot/submission,dst=/app/ingested_program,readonly" \
+            --mount "type=bind,src=$PWD/work/pilot/prediction,dst=/app/output" \
+            --entrypoint python3 "$image" /app/program/trusted_ingestion.py
+          printf 'exitCode: 0\n' > work/pilot/prediction/metadata
+          docker run "${common[@]}" \
+            --mount "type=bind,src=$PWD/work/pilot/scoring,dst=/app/program,readonly" \
+            --mount "type=bind,src=$PWD/work/pilot/prediction,dst=/app/input/res,readonly" \
+            --mount "type=bind,src=$PWD/work/pilot/score,dst=/app/output" \
+            --entrypoint python3 "$image" /app/program/trusted_scoring.py
+          python3 - <<'PY'
+          import json,math,os
+          from pathlib import Path
+          p=Path('work/pilot')
+          r=json.loads((p/'score/optimization_report.json').read_text())
+          s=json.loads((p/'score/scores.json').read_text())
+          assert r['status']=='pass' and not r['formal_budget_completed'] and not r['public_security_certified']
+          assert r['summary']['numpy_version']=='1.21.6'
+          assert r['summary']['python_version'].startswith('3.7.')
+          assert r['summary']['algorithm_id']=={'CCSA_DES':'ccsa_des_sdk','MASOIE':'masoie_sdk'}[os.environ['ALGORITHM']]
+          assert s['fes_min']>=10000 and s['fes_total']>=200000 and s['disagreement']>=0
+          assert len(r['evaluation']['fes_per_node'])==20 and all(math.isfinite(v) for v in s.values())
+          print('HOSTED_TRUSTED_OPTIMIZATION_PASS',json.dumps(r))
+          PY
+      - name: Confirm incomplete output cannot be scored
+        run: |
+          mkdir -p work/invalid/input work/invalid/score
+          chmod 777 work/invalid/score
+          if docker run --rm --network none --read-only --cap-drop ALL --user 65534:65534 \
+            --mount "type=bind,src=$PWD/work/pilot/scoring,dst=/app/program,readonly" \
+            --mount "type=bind,src=$PWD/work/invalid/input,dst=/app/input/res,readonly" \
+            --mount "type=bind,src=$PWD/work/invalid/score,dst=/app/output" \
+            --entrypoint python3 codalab/codalab-legacy:py37 /app/program/trusted_scoring.py; then
+            echo 'Incomplete output accepted'; exit 1
+          fi
+          test ! -e work/invalid/score/scores.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hosted-trusted-validation-${{ matrix.algorithm }}
+          path: |
+            work/pilot/prediction/
+            work/pilot/score/
+          retention-days: 30
+          if-no-files-found: warn

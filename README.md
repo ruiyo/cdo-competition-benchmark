@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — Codabench deployment preflight v0.8.1
+# CDO Competition Benchmark - private hosted optimization v0.8.2
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -151,3 +151,7 @@ operator. No public launch has taken place.
 
 The original objective, soft FE budget and logical communication cost
 are unchanged. The candidate policies do not establish official ranks.
+
+## V0.8.2 immediate hosted optimization path
+
+Following the successful official worker probe, the private development goal is now actual source upload, optimization and automatic scores. The new trusted-process pilot uses the default hosted queue and the public legacy Python 3.7 image, with offline dependencies. Two complete bundles select 10,000 and 3,000,000 FE/node on F1, and both accept ordinary SDK Python/C++ algorithm ZIPs. This mode is for organizer-reviewed code only; it is not an adversarial sandbox and must remain unpublished. No official ranking or hidden data is used. See [private hosted optimization](docs/HOSTED_TRUSTED_OPTIMIZATION.md). The existing isolated bridge remains unchanged. CI runs actual baseline optimizations in the legacy image; actual hosted algorithm execution remains to be verified.
