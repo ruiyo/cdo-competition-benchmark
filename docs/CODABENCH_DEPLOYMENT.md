@@ -190,3 +190,54 @@ CDO_Worker_Probe_v0811.zip is only for a new competition.
 Local verification: five valid layouts and five rejected input cases
 passed. The real official rerun is still required; a successful launch
 does not establish isolated-agent compatibility or official deployment.
+
+
+## Actual hosted probe acceptance — 2026-12-04
+
+The organizer supplied the genuine scoring_result.zip and
+prediction_result.zip for successful submission 1082265 in the private
+probe competition. This is user-provided platform evidence, not an
+independently authenticated API query. The scoring output includes
+worker_report.json, scores.json and worker metadata. Probe revision
+0.8.1.1, exitCode 0, elapsedTime 2.0772807598114014 seconds, probe_ok 1.
+The selected marker directory was /app/ingested_program; no metadata was
+present there. The prediction archive contained only metadata. This
+confirms the new layout on the successful submission; the exact entries
+of the earlier failed submission were not recorded.
+
+Observed scoring container: Linux x86_64, Python 3.7.3, 6 visible logical
+CPUs and affinity count 6, 13,958 visible PID limit, 45,952.078125 MiB
+free in /tmp, RLIMIT_NOFILE soft/hard 1,048,576. CPU quota and memory limit
+were not detected (null in report, -1 in scores); these are unknown, not
+guaranteed/unlimited resources. g++ and openssl found on PATH; MPI absent.
+Local Unix socketpair and constant child process both passed. No approved
+bridge socket at /run/cdo-pilot/evaluate.sock in this scoring container.
+Ingestion mount availability, compiler version, Ed25519, nested container
+execution, per-node isolation and actual optimization were not tested.
+
+GitHub deployment preflight run 47286081967 also passed ten marker
+compatibility tests, the restricted legacy-image run and adapter-image
+build. Private pilot regression run 47286081926 completed successfully.
+Those CI tests do not substitute for live algorithm evaluation.
+
+Stage A (real platform import, scheduling, trusted scoring execution and
+score upload) is accepted. Stages B/C remain blocked pending service
+operator approval of an isolated evaluation backend and actual resource
+limits. Do not interpret a missing bridge in the scoring container as a
+definitive test of the ingestion mount; the design intentionally does not
+mount the bridge into scoring. Do not execute arbitrary participant code
+in unrestricted child processes. The legacy Python version is not the
+existing Python 3.12 evaluator runtime. An approved modern image is needed.
+No further environment-marker submissions are required for Stage A.
+
+Recommended next action: request an approved hosted queue and narrow
+ingestion-only evaluator endpoint, clarify image registry access and
+CPU/RAM/timeout limits, then run a trusted code-submission smoke test and
+the isolated F1 interface pilot. The organizer need not provision a
+cluster merely to complete this approval request. If hosted endpoint
+support is unavailable, evaluate an operator-approved in-container
+sandbox as a separate compatibility backend, with explicit isolation
+and numerical/performance equivalence tests. The existing native Docker
+backend is not assumed to work inside the ordinary submission container.
+No public issue, email, image publication or permission change has been
+performed by recording these results.
