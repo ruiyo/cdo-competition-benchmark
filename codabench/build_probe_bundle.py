@@ -63,10 +63,11 @@ def build(out, image=None):
     if image: cfg['docker_image']=image
     files={'competition.yaml':json.dumps(cfg,indent=2).encode(), 'logo.png':logo(), 'scoring.zip':scorer,
            'pages/overview.md':b'# Private CDO Worker Probe\n\nOrganizer-only test. Keep unpublished. Uses the platform default queue and, unless configured, its default image. No participant source code is executed.\n',
-           'pages/evaluation.md':b'# Evaluation\n\nUpload CDO_Probe_Submission.zip without extracting it. The trusted scoring program measures visible container resources and fixed local IPC. A value of -1 means unknown or unlimited; bridge path presence does not establish connectivity or authorization. A passing probe does not certify node isolation. Download scoring output for worker_report.json.\n',
+           'pages/evaluation.md':b'# Evaluation\n\nUpload CDO_Probe_Submission.zip without extracting it. The trusted scoring program measures visible container resources and fixed local IPC. A value of -1 means unknown or unlimited; bridge path presence does not establish connectivity or authorization. A passing probe does not certify node isolation. Download scoring output for worker_report.json. Probe revision 0.8.1.1 supports both original submission and legacy result directories and worker-owned metadata.\n',
            'pages/terms.md':b'# Terms\n\nOnly authorized organizers may use this private engineering test. Do not publish or submit arbitrary code. No formal scores or hidden benchmark data are included.\n',
            'starting_kit/CDO_Probe_Submission.zip':sample}
-    (out/'CDO_Worker_Probe_v081.zip').write_bytes(zipped(files))
+    (out/'CDO_Worker_Probe_v0811.zip').write_bytes(zipped(files))
+    (out/'CDO_Worker_Probe_Scoring_v0811.zip').write_bytes(scorer)
     (out/'CDO_Probe_Submission.zip').write_bytes(sample)
     print('PROBE_BUNDLE_BUILT',out)
 

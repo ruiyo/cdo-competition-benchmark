@@ -28,9 +28,10 @@ jobs:
         run: |
           set -eu
           mkdir -p work/deployment/legacy/input work/deployment/legacy/program work/deployment/legacy/output
-          python3 -m zipfile -e work/deployment/probe/CDO_Worker_Probe_v081.zip work/deployment/legacy/bundle
+          python3 -m zipfile -e work/deployment/probe/CDO_Worker_Probe_v0811.zip work/deployment/legacy/bundle
           python3 -m zipfile -e work/deployment/legacy/bundle/scoring.zip work/deployment/legacy/program
           python3 -m zipfile -e work/deployment/probe/CDO_Probe_Submission.zip work/deployment/legacy/input
+          printf 'exitCode: 0\n' > work/deployment/legacy/input/metadata
           chmod 777 work/deployment/legacy/output
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 --memory 256m --cpus 1 --pids-limit 32 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=16m,mode=1777 \
             --mount "type=bind,src=$PWD/work/deployment/legacy/program,dst=/app/program,readonly" \
@@ -44,6 +45,7 @@ jobs:
           r=json.loads((p/'worker_report.json').read_text())
           assert r['probe_ok'] and r['fixed_child_process_ok'] and r['local_unix_socket_ok']
           assert not r['official_algorithm_evaluated']
+          assert r['probe_revision']=='0.8.1.1' and r['platform_metadata_present']
           print('LEGACY_IMAGE_PROBE_PASS',json.dumps(r))
           PY
       - name: Build existing adapter image without publishing it
@@ -55,7 +57,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: cdo-deployment-preflight-v081
+          name: cdo-deployment-preflight-v0811
           path: work/deployment/
           retention-days: 30
           if-no-files-found: warn

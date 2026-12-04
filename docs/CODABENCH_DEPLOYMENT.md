@@ -11,12 +11,12 @@ There is no need to install a Codabench server, SLURM, Docker Desktop,
 or an additional compute cluster for this stage.
 
 Obtain the two ZIP files from the private GitHub Actions artifact
-cdo-deployment-preflight-v081 (probe/ directory), or generate them:
+cdo-deployment-preflight-v0811 (probe/ directory), or generate them:
     
     python3 codabench/build_probe_bundle.py --output work/deployment/probe
 
 1. Sign into the organizer's Codabench account. In Benchmarks > Management,
-   choose Upload. Upload CDO_Worker_Probe_v081.zip as a complete ZIP.
+   choose Upload. Upload CDO_Worker_Probe_v0811.zip as a complete ZIP.
 2. Open the created competition. In Edit > Details, verify Publish is
    unchecked, registration is manual, and the queue and image use platform
    defaults. Do not publish this diagnostic benchmark.
@@ -157,3 +157,36 @@ The preflight artifacts are created by GitHub-hosted CI, not by official
 Codabench. Actual account operations require the organizer's authenticated
 session. No production deployment, image publication, or public release
 is implied by this commit.
+
+
+## V0.8.1.1 actual platform input-layout correction
+
+The organizer's first real submission reached /app/program/worker_probe.py
+but failed at the exact singleton input-directory check. The current
+upstream worker implementation (compute_worker/compute_worker.py,
+_copy_submission_to_input_res and push_output) exposes /app/ingested_program
+and copies submission files into /app/input/res for compatibility. Its
+prediction output can include the worker-generated metadata file. The old
+checker did not accommodate those layouts. The exact actual directory
+entries from the failed submission are not known.
+
+The fixed checker prefers the separate original submission mount if
+the marker is present and otherwise checks the compatibility result path.
+It allows only the exact marker and an optional regular metadata file,
+never parses metadata or executes submitted code, and rejects invalid
+original submissions without falling back to a stale result marker.
+The CDO_PROBE_INPUT_LAYOUT log records bounded directory entry names;
+worker_report.json records the probe revision and selected input root.
+
+For an already created private competition, upload
+CDO_Worker_Probe_Scoring_v0811.zip under Resources > Datasets and
+Programs as Scoring Program. In Resources > Tasks, edit the active
+Worker capability report task and select the new program. Save/update
+and submit the unchanged CDO_Probe_Submission.zip as a fresh submission.
+If a new task is created instead, attach it to the existing phase.
+Do not upload the scoring ZIP as a participant submission. The full
+CDO_Worker_Probe_v0811.zip is only for a new competition.
+
+Local verification: five valid layouts and five rejected input cases
+passed. The real official rerun is still required; a successful launch
+does not establish isolated-agent compatibility or official deployment.

@@ -100,21 +100,71 @@ def probe():
     }
 
 
+# New workers mount the original result submission separately. Older workers
+# merge it with prediction output, which includes a worker-owned metadata file.
+# Never execute, import, or parse accompanying files.
+PROBE_REVISION = '0.8.1.1'
+
+
+def layout(root):
+    if not root.is_dir():
+        return None
+    return {x.name for x in root.iterdir()}
+
+
+def validate_marker(root, names, allow_metadata):
+    allowed = {'probe_request.txt'}
+    if allow_metadata:
+        allowed.add('metadata')
+    if 'probe_request.txt' not in names or not names <= allowed:
+        raise ValueError('Invalid probe input at {}: expected probe_request.txt; found {}'.format(
+            root, json.dumps(sorted(names)[:20], ensure_ascii=True)[:1024]))
+    marker = root / 'probe_request.txt'
+    if marker.is_symlink() or not marker.is_file() or marker.stat().st_size != len(MARKER):
+        raise ValueError('Invalid probe marker file')
+    with marker.open('rb') as f:
+        if f.read(len(MARKER) + 1) != MARKER:
+            raise ValueError('Invalid probe marker contents')
+    if 'metadata' in names:
+        metadata = root / 'metadata'
+        if metadata.is_symlink() or not metadata.is_file():
+            raise ValueError('Invalid platform metadata entry')
+    return {'probe_revision': PROBE_REVISION, 'marker_directory': str(root),
+            'platform_metadata_present': 'metadata' in names}
+
+
+def select_marker(submission, prediction):
+    original = layout(submission)
+    legacy = layout(prediction)
+    # Log bounded directory names only; never read unrelated files or secrets.
+    print('CDO_PROBE_INPUT_LAYOUT', json.dumps({
+        'revision': PROBE_REVISION,
+        'submission_entries': sorted(original)[:20] if original is not None else None,
+        'prediction_entries': sorted(legacy)[:20] if legacy is not None else None,
+    }, ensure_ascii=True)[:2048], flush=True)
+    if original is not None and 'probe_request.txt' in original:
+        # Some workers use locally copied prediction results as the submission
+        # mount. In that case the worker-owned metadata may be present here too.
+        return validate_marker(submission, original, True)
+    if original is not None and original - {'metadata'}:
+        # Fail closed on an unexpected original submission rather than accept
+        # a stale or unrelated marker in the compatibility directory.
+        raise ValueError('Unexpected original probe submission; upload the marker ZIP')
+    if legacy is not None:
+        return validate_marker(prediction, legacy, True)
+    raise ValueError('Probe marker not found in either documented input directory')
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--submission', type=Path, default=Path('/app/ingested_program'))
     p.add_argument('--input', type=Path, default=Path('/app/input/res'))
     p.add_argument('--output', type=Path, default=Path('/app/output'))
     a = p.parse_args()
-    if {x.name for x in a.input.iterdir()} != {'probe_request.txt'}:
-        raise ValueError('Submit only the provided probe marker ZIP')
-    marker = a.input / 'probe_request.txt'
-    if marker.is_symlink() or not marker.is_file() or marker.stat().st_size != len(MARKER):
-        raise ValueError('Invalid marker')
-    with marker.open('rb') as f:
-        if f.read(len(MARKER) + 1) != MARKER:
-            raise ValueError('Invalid marker')
+    input_layout = select_marker(a.submission, a.input)
     a.output.mkdir(parents=True, exist_ok=True)
     report = probe()
+    report.update(input_layout)
     scores = {'probe_ok': 1, 'cpu_affinity_count': report['cpu_affinity_count'] or -1,
               'visible_cpu_quota_cores': report['visible_cpu_quota_cores'] or -1,
               'visible_memory_limit_mib': report['visible_memory_limit_mib'] or -1,
