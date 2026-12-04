@@ -1,4 +1,4 @@
-# CDO Competition Benchmark — multi-case private Codabench pilot v0.7.1
+# CDO Competition Benchmark — candidate ranking and calibration v0.8
 
 Private engineering repository for the distributed consensus black-box optimization competition. This is the native MPI validation subset of the Phase 1 v0.2 development package; local mailbox-transport fixtures and historical fixture reports are not included.
 
@@ -102,12 +102,34 @@ See [pilot deployment and submission guide](docs/CODABENCH_PILOT.md).
 The actual Codabench deployment still requires an approved Worker endpoint
 and image. The original evaluator and participant SDK are unchanged.
 
+## V0.8 candidate scoring and baseline calibration
+
+V0.7.1 passed hosted single- and multi-case integration (Actions run
+47115735323): 34 positive runs, including 16 baseline runs, and the
+archive, altered-receipt, incomplete-run and missing-bridge negative
+tests. Actual Codabench deployment is still not verified.
+
+V0.8 adds an organizer-side ranking study independent of the platform.
+The first calibration is 4 original cases x 3 seeds x 2 baseline adapters
+at a 10,000-FE/node threshold (24 runs). It is not a formal-budget study.
+The formal plan covers all 28 original cases, 3 fixed seeds, 3,000,000
+FEs/node, for 168 baseline runs. The initial formal shard is MASOIE F1,
+seed 2026, conditional on the actual 100,000-FE throughput gate.
+Other formal shards use explicit workflow dispatch; no mass full-budget
+job is triggered. Candidate rankings never alter the SDK evaluator,
+Codabench diagnostic scores, or official contest policy.
+
+See [ranking and calibration guide](docs/RANKING_CALIBRATION.md).
+
 ## Remaining stages
 
-1. Validate V0.7.1 single/multi-profile hosted integration.
-2. Obtain approved Codabench Worker and test private import and execution.
-3. Calibrate both baselines at representative formal budgets and graph sizes.
-4. Finalize consensus/ranking policy, resource limits and adversarial review.
-5. Design hidden benchmark instances and publish only after acceptance.
+1. Validate the calibration and independent ranking workflows; collect
+   actual results, not synthetic test fixtures.
+2. Accumulate complete formal baseline shards under a frozen evaluator
+   revision and assess consensus tolerance and ranking sensitivity.
+3. Provision an approved Codabench Worker and verify actual private import.
+4. Finalize formal scoring, resource limits, hidden datasets and security.
+5. Publish the competition only after acceptance.
 
-The original objective, FE and communication scoring rules are unchanged.
+The original objective, soft FE budget and logical communication cost
+are unchanged. The candidate policies do not establish official ranks.

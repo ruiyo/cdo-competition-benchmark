@@ -136,3 +136,13 @@ The filename is CDO_Codabench_Multi_Pilot_v071.zip. The multi-case phase allows 
 The matrix workflow retains the single-case test and runs the multi-case profile with Python, C++, MASOIE and CCSA-DES. It checks exact cross-language conformance, every case/seed and FE count, per-case metrics, archive validation (including case-colliding path components), receipt tampering, missing evaluator, and a submission deliberately failing a later case after succeeding on F1. The two baseline adapters are ordinary ZIP submissions; their different complete-iteration FE overshoots are expected. These short runs are integration tests, not scientific performance comparisons.
 
 The real Codabench queue, trusted endpoint provisioning, registry image, production job identity/replay prevention, cancellation supervision, adversarial isolation review, formal multi-case scoring policy and hidden instances remain deployment gates. No public launch is performed.
+
+## V0.8 follow-up
+
+Hosted V0.7.1 single- and multi-case pilot integration passed in Actions
+run 47115735323, with 34 positive runs and all documented negative tests.
+V0.8 adds an independent organizer-side reference and candidate ranking
+analysis; it deliberately leaves the signed platform receipt and hidden
+diagnostic columns unchanged. No official ranking rule is enabled.
+See [ranking and calibration](RANKING_CALIBRATION.md). Actual Codabench
+Worker deployment and formal ranking remain separate acceptance gates.

@@ -1,0 +1,124 @@
+name: CDO candidate ranking and baseline calibration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tools/ranking_core.py'
+      - 'tools/ranking_study.py'
+      - 'ranking/**'
+      - 'tests/ranking_*'
+      - 'test_plans/ranking_calibration.json'
+      - '.github/workflows/ranking-calibration.yml'
+permissions:
+  contents: read
+env:
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  MKL_NUM_THREADS: '1'
+  NUMEXPR_NUM_THREADS: '1'
+jobs:
+  calibration:
+    strategy:
+      fail-fast: false
+      matrix:
+        algorithm: [ccsa_des_sdk, masoie_sdk]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      ALGORITHM: ${{ matrix.algorithm }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify ranking logic and prepare original data
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-numpy
+          python3 -m compileall -q tools tests
+          python3 tests/ranking_core_test.py
+          python3 tools/prepare.py
+          python3 tools/audit.py
+          python3 tools/prepare_baselines.py
+      - name: Build runtime for selected baseline
+        shell: bash
+        run: |
+          if [ "$ALGORITHM" = masoie_sdk ]; then
+            docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.2 .
+          else
+            docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
+          fi
+      - name: Run 4 cases and 3 seeds at 10000 FE per node
+        shell: bash
+        run: |
+          if [ "$ALGORITHM" = masoie_sdk ]; then sub=work/submissions/masoie_sdk; else sub=baselines/ccsa_des_sdk; fi
+          python3 tools/ranking_study.py run --submission "$sub" --plan test_plans/ranking_calibration.json --output work/calibration/run
+      - name: Independently verify report and collect complete baseline study
+        shell: bash
+        run: |
+          python3 tools/ranking_study.py collect --report work/calibration/run --plan test_plans/ranking_calibration.json --output work/calibration/study.json
+          test -z "$(docker ps -aq --filter name=cdo-)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ranking-calibration-${{ matrix.algorithm }}
+          path: work/calibration/
+          retention-days: 30
+          if-no-files-found: warn
+  ranking:
+    needs: calibration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ranking-calibration-*
+          path: work/input
+      - name: Reverify raw reports on a separate organizer runner
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-numpy
+          python3 tools/prepare.py
+          python3 tools/audit.py
+          mkdir -p work/reverified
+          for algo in ccsa_des_sdk masoie_sdk; do
+            python3 tools/ranking_study.py collect --report "work/input/ranking-calibration-$algo/run" --plan test_plans/ranking_calibration.json --output "work/reverified/$algo.json"
+            python3 - "$algo" <<'PY'
+          import json,sys
+          from pathlib import Path
+          algo=sys.argv[1]
+          a=json.loads(Path(f'work/reverified/{algo}.json').read_text())
+          b=json.loads(Path(f'work/input/ranking-calibration-{algo}/study.json').read_text())
+          assert a==b,'Independent report collection differs'
+          PY
+          done
+      - name: Verify incomplete and modified evaluation rejection
+        shell: bash
+        run: |
+          python3 tests/ranking_report_test.py --report work/input/ranking-calibration-ccsa_des_sdk/run --plan test_plans/ranking_calibration.json
+      - name: Build fixed reference library and six candidate leaderboards
+        shell: bash
+        run: |
+          python3 tools/ranking_study.py leaderboard --baseline work/reverified/ccsa_des_sdk.json --baseline work/reverified/masoie_sdk.json --output work/ranking
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path('work/ranking/summary.json').read_text())
+          assert r['status']=='pass' and r['baseline_count']==2 and r['runs_per_study']==12
+          assert r['candidate_policies']==6 and not r['formal_budget'] and not r['official_ranking_defined']
+          print('CALIBRATION_ACCEPTANCE_PASS',json.dumps(r))
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cdo-candidate-ranking-v08
+          path: |
+            work/ranking/
+            work/reverified/
+          retention-days: 30
+          if-no-files-found: warn

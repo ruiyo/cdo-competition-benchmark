@@ -1,0 +1,14 @@
+{
+  "schema": "cdo.ranking-policy-grid.v1",
+  "status": "candidate_only",
+  "consensus_tolerances": [
+    0.001,
+    0.00001,
+    1e-7
+  ],
+  "fitness_weights": [
+    0.8,
+    0.95
+  ],
+  "official": false
+}

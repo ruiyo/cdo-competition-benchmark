@@ -1,0 +1,21 @@
+{
+  "schema": "cdo.test-plan.v1",
+  "dataset": {
+    "id": "cdo-2025",
+    "version": "35d670dcbdeaeacb41d1a8df3ad111d591eb294e+f11-fix"
+  },
+  "cases": [
+    "F1",
+    "F9",
+    "F17",
+    "F25"
+  ],
+  "seeds": [
+    2026,
+    2027,
+    2028
+  ],
+  "max_fes_per_node": 10000,
+  "termination": "budget",
+  "timeout_seconds": 300
+}

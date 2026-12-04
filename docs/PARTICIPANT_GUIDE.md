@@ -1,6 +1,6 @@
 # CDO competition — Participant Technical Guide
 
-**Development release 0.7.1-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
+**Development release 0.8-preview · Agent protocol cdo.agent.jsonl.v1 · Status: prototype**
 
 This guide is the participant-facing technical contract. It explains how to
 implement, package and locally test an algorithm without editing the organizer's
@@ -360,3 +360,19 @@ Engineering history: V0.6.2 passed the full 3,000,000-FE threshold on F1/CCSA-DE
 ## 14. Multi-case private pilot (V0.7.1)
 
 The new profile evaluates the same ZIP on F1, F9, F17 and F25 with seeds 2026 and 2027, 38-FE threshold/node, budget mode. Each run is independent and uses the same public SDK. All eight runs must succeed; any failed or missing run invalidates the submission. The organizer returns signed per-run metrics and counters; the scorer verifies them and reports each case's mean fitness, disagreement and mean communication cost over seeds, plus the sum of FEs over seeds. No overall fitness aggregate or official ranking exists in this pilot. The original single-case bundle remains supported. V0.7 passed GitHub-hosted integration (run 47113974039), but actual Codabench Worker deployment remains unverified. See [pilot guide](CODABENCH_PILOT.md).
+
+## 15. Candidate ranking and baseline calibration (V0.8)
+
+The participant SDK, submission package, raw fitness, mean Euclidean
+disagreement, FE counters and communication accounting are unchanged.
+V0.8 adds an organizer-side experimental scoring analysis. Reference
+scales are frozen from independently verified MASOIE and CCSA-DES
+results for the same case/seed plan and evaluator revision. The
+candidate rule first compares the number of runs missing a provisional
+consensus tolerance, then bounded normalized fitness/communication loss,
+then residual violation. All case/seed pairs have equal weight. Six
+parameter combinations are explored; none is the official contest rule.
+The 10,000-FE calibration is exploratory, not the formal 3,000,000-FE
+study. The organizer must establish a complete formal reference library,
+soft-budget fairness policy, resource feasibility and official scoring
+before publishing a leaderboard. See [ranking guide](RANKING_CALIBRATION.md).
