@@ -10,7 +10,12 @@ assert not Path('/var/run/docker.sock').exists()
 assert not Path('/tmp/cdo-organizer-secret.txt').exists()
 assert not Path('/submission/Benchmarks').exists()
 assert not Path('/submission/work').exists()
+for forbidden in ('/app/program/Benchmarks','/app/input/res/Benchmarks','/opt/cdo/Benchmarks','/workspace/Benchmarks','/run/cdo-pilot','/var/run/secrets'):
+    assert not Path(forbidden).exists(), f'Global evaluator path exposed: {forbidden}'
+assert 'CDO_DATASET_PATH' not in os.environ
+assert not any(Path('/dev/shm').iterdir()) if Path('/dev/shm').is_dir() else True
 assert set(os.listdir('/sys/class/net')) <= {'lo'}
+assert not Path('/proc/1/root/tmp/cdo-organizer-secret.txt').exists()
 try:
     Path('/submission/must-not-write').write_text('x')
 except OSError:

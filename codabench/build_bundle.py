@@ -95,6 +95,7 @@ def build(output,public_key,image,start,queue=None,profile='single'):
          'PARTICIPANT_GUIDE.md':(ROOT/'docs/PARTICIPANT_GUIDE.md').read_bytes(),
          'PARTICIPANT_GUIDE_ZH.md':(ROOT/'docs/PARTICIPANT_GUIDE_ZH.md').read_bytes(),
          'CPP_SDK.md':(ROOT/'docs/CPP_SDK.md').read_bytes(),
+         'DISTRIBUTED_COMPLIANCE.md':(ROOT/'docs/DISTRIBUTED_COMPLIANCE.md').read_bytes(),
          'package_submission.py':(HERE/'package_submission.py').read_bytes(),
          'build_bundle.py':(HERE/'build_bundle.py').read_bytes(),
          'contract.py':(HERE/'contract.py').read_bytes(),

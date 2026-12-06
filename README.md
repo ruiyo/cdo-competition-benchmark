@@ -628,6 +628,7 @@ scoring_result.zip
 - [中文参赛者技术手册](docs/PARTICIPANT_GUIDE_ZH.md)
 - [C++ SDK 接口说明](docs/CPP_SDK.md)
 - [标准数据集、测试及评价规范](docs/INTERFACE_SPEC.md)
+- [分布式算法合规与数据隔离规范](docs/DISTRIBUTED_COMPLIANCE.md)
 - [私有在线优化操作说明](docs/HOSTED_TRUSTED_OPTIMIZATION.md)
 - [评分与基线标定技术说明](docs/RANKING_CALIBRATION.md)
 - [Codabench 官方文档](https://docs.codabench.org/)

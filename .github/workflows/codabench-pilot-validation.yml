@@ -73,6 +73,7 @@ jobs:
           chmod 600 "$private/key.pem"
           openssl pkey -in "$private/key.pem" -pubout -out "$private/public.pem"
           python3 codabench/build_bundle.py --output "$out/bundle" --public-key "$private/public.pem" --profile "$PROFILE"
+          python3 tests/codabench_privacy_test.py --bundle-dir "$out/bundle"
           if [ "$PROFILE" = multi ]; then
             plan=test_plans/codabench_multi_pilot.json
             bundle=CDO_Codabench_Multi_Pilot_v071.zip
