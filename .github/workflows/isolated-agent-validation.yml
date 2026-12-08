@@ -102,7 +102,8 @@ jobs:
                   audit=profile['communication_audit']
                   assert audit['schema']=='cdo.communication-audit.v1'
                   assert audit['events']==r['communication_events_total']
-                  assert audit['events_per_sender']==r['events_per_node']
+                  native=load(name+'/'+r['case']+'_'+str(r['seed'])+'.native.json')
+              assert audit['events_per_sender']==native['events_per_node']
                   assert len(audit['chain_sha256'])==64
                   if audit['events']:
                       assert audit['chain_sha256']!='0'*64
