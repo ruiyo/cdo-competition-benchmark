@@ -7,6 +7,8 @@ on:
       - 'codabench/**'
       - 'docker/codabench-adapter.Dockerfile'
       - 'tools/rpc_competition.py'
+      - 'tools/source_compliance.py'
+      - 'tests/test_source_compliance.py'
       - 'tools/agent_protocol.py'
       - 'tools/standard_*.py'
       - 'sdk/**'
@@ -47,6 +49,7 @@ jobs:
           python3 -m compileall -q codabench tests tools sdk/python
           python3 tests/codabench_contract_test.py
           python3 tests/codabench_multi_test.py
+          python3 tests/test_source_compliance.py
           python3 tools/prepare.py
           python3 tools/audit.py
           python3 tools/prepare_baselines.py
@@ -221,6 +224,9 @@ jobs:
               audit_report=read(lang+'/score/communication_audit.json')
               assert audit_report['schema']=='cdo.communication-audit-report.v1'
               assert [(x['case'],x['seed']) for x in audit_report['runs']]==pairs
+              compliance=read(lang+'/score/compliance_review.json')
+              assert compliance['schema']=='cdo.compliance-review-report.v1'
+              assert compliance['source_review']==r['source_review']
               for x,v in zip(audit_report['runs'],rows):
                   assert x['audit']==v['communication_audit']
                   assert not any(k in x['audit'] for k in ('vectors','messages','values','payloads'))
@@ -249,6 +255,7 @@ jobs:
                   'baseline_positive_runs':baseline_runs,
                   'actual_fes_per_node':40,'cases':policy['cases'],'seeds':policy['seeds'],
                   'scores':py,'communication_audit_signed_and_exported':True,
+                  'source_review_signed_and_exported':True,
                   'invalid_archive_rejected':True,'tampered_receipt_rejected':True,
                   'partial_run_rejected':multi,'missing_bridge_failed_closed':True,'isolated_backend':'docker/binary/unix',
                   'official_codabench_import_tested':False,'hosted_worker_approved':False,

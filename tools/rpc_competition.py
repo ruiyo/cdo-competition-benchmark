@@ -27,6 +27,7 @@ from common import ROOT, DEFAULT_WORK, write_json
 from competition import load_plan, evaluate, read_json
 from standard_dataset import Legacy2025Dataset
 from agent_protocol import API, MAX_FRAME, Session, require
+from source_compliance import scan_submission
 sys.path.insert(0,str(ROOT/'sdk/python'))
 import cdo_wire as wire
 
@@ -429,6 +430,8 @@ def test(args):
             temp=Path(tmp)
             stage=temp/'submission'
             stage_submission(root,stage)
+            source_review=scan_submission(stage)
+            write_json(out/'source_review.json',source_review)
             artifact=asyncio.run(compile_cpp(stage,submission,temp,args.backend,out/'compile.log')) if submission['language']=='cpp' else None
             for case in plan['cases']:
                 for seed in plan['seeds']:
@@ -462,6 +465,7 @@ def test(args):
                                 sum(audit['events_per_receiver'])==audit['events'],
                                 'Communication audit counters do not reconcile')
                         entry['communication_audit']=audit
+                        entry['source_review']=source_review
                         write_json(out/(stem+'.profile.json'),profile)
                     write_json(out/(stem+'.evaluation.json'),entry)
                     rows.append(entry)

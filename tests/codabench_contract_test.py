@@ -33,6 +33,10 @@ def audit_fixture(n):
             'sender_event_hhi':1/n,'receiver_event_hhi':1/n,
             'centralization_review_required':False,'centralization_review_reasons':[]}
 
+def source_review_fixture():
+    return {'schema':'cdo.source-review.v1','files_scanned':1,'matches':[],
+            'matches_truncated':False,'review_required':False}
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         p=Path(tmp);key=p/'key';pub=p/'pub'
@@ -55,7 +59,7 @@ def main():
            'submission_sha256':'1'*64,'algorithm_id':'test','language':'python',
            'dataset':policy['dataset'],'case':'F1','seed':2026,'fes_per_node':[40]*20,
            'communication_events_total':20,'communicated_population_total':40,
-           'communication_audit':audit_fixture(20),
+           'communication_audit':audit_fixture(20),'source_review':source_review_fixture(),
            'metrics':{'fitness':1.0,'disagreement':0.1,'communication_cost_mean':3.0,'fes_total':800}}
         signed={'receipt':r,'signature':signature(r,key)}
         assert validate_receipt(signed,policy,pub)==r['metrics']
@@ -67,6 +71,9 @@ def main():
         bad_indicator=json.loads(canonical(r))
         bad_indicator['communication_audit']['centralization_review_required']=True
         rejects(lambda:validate_receipt({'receipt':bad_indicator,'signature':signature(bad_indicator,key)},policy,pub))
+        bad_source=json.loads(canonical(r))
+        bad_source['source_review']['review_required']=True
+        rejects(lambda:validate_receipt({'receipt':bad_source,'signature':signature(bad_source,key)},policy,pub))
         wrong={**policy,'max_fes_per_node':100}
         rejects(lambda:validate_receipt(signed,wrong,pub))
         forged={**r,'fes_per_node':[1]*20}

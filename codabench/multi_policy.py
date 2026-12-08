@@ -6,7 +6,7 @@ is owned by the organizer; complete case/seed coverage is mandatory.
 from __future__ import annotations
 import math
 import re
-from contract import SCHEMA,METRICS,canonical,digest,require,signature,validate_receipt,validate_communication_audit
+from contract import SCHEMA,METRICS,canonical,digest,require,signature,validate_receipt,validate_communication_audit,validate_source_review
 
 MULTI_SCHEMA='cdo.codabench.receipt.v2'
 DATASET={'id':'cdo-2025','version':'35d670dcbdeaeacb41d1a8df3ad111d591eb294e+f11-fix'}
@@ -95,7 +95,10 @@ def make_receipt(data,manifest,summary,records,policy):
             all(summary[k]==v for k,v in RUNTIME.items()) and
             summary['algorithm_id']==manifest['algorithm_id'] and summary['language']==manifest['language'] and
             summary['passed_runs']==summary['total_runs']==len(ordered_pairs(policy)),'Missing trusted complete evaluation')
-    require(isinstance(records,list),'Invalid records')
+    require(isinstance(records,list) and len(records)==len(ordered_pairs(policy)),'Invalid or incomplete records')
+    source_review=records[0]['source_review']
+    validate_source_review(source_review)
+    require(all(r.get('source_review')==source_review for r in records),'Source review changed between runs')
     rows=[]
     for r in records:
         require(r['status']=='pass' and r['dataset']==policy['dataset'] and
@@ -109,7 +112,8 @@ def make_receipt(data,manifest,summary,records,policy):
     scores=aggregate(rows,policy)
     head={'schema':policy.get('receipt_schema',SCHEMA),'status':'pass',
           'policy_sha256':digest(canonical(policy)),'submission_sha256':digest(data),
-          'algorithm_id':manifest['algorithm_id'],'language':manifest['language'],'dataset':policy['dataset']}
+          'algorithm_id':manifest['algorithm_id'],'language':manifest['language'],'dataset':policy['dataset'],
+          'source_review':source_review}
     return {**head,'runs':rows,'scores':scores} if 'receipt_schema' in policy else {**head,**rows[0]}
 
 def validate_evaluation(envelope,policy,key):
@@ -117,11 +121,12 @@ def validate_evaluation(envelope,policy,key):
     if 'receipt_schema' not in policy: return validate_receipt(envelope,policy,key)
     require(isinstance(envelope,dict) and set(envelope)=={'receipt','signature'},'Invalid signed envelope')
     r=envelope['receipt']
-    require(isinstance(r,dict) and set(r)=={'schema','status','policy_sha256','submission_sha256','algorithm_id','language','dataset','runs','scores'},'Invalid multi-run receipt fields')
+    require(isinstance(r,dict) and set(r)=={'schema','status','policy_sha256','submission_sha256','algorithm_id','language','dataset','source_review','runs','scores'},'Invalid multi-run receipt fields')
     signature(r,key,envelope['signature'])
     require(r['schema']==MULTI_SCHEMA and r['status']=='pass' and r['dataset']==policy['dataset'] and r['policy_sha256']==digest(canonical(policy)),'Receipt policy mismatch')
     require(isinstance(r['submission_sha256'],str) and re.fullmatch(r'[a-f0-9]{64}',r['submission_sha256']),'Invalid submission digest')
     require(isinstance(r['algorithm_id'],str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}',r['algorithm_id']) and r['language'] in ('python','cpp'),'Invalid submission identity')
+    validate_source_review(r['source_review'])
     computed=aggregate(r['runs'],policy)
     require(isinstance(r['scores'],dict) and set(r['scores'])==set(computed) and all(type(v) in (int,float) for v in r['scores'].values()) and r['scores']==computed,'Signed aggregate mismatch')
     return computed

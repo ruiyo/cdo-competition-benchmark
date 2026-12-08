@@ -7,11 +7,13 @@ on:
       - 'tools/agent_protocol.py'
       - 'tools/batch_oracle.py'
       - 'tools/rpc_competition.py'
+      - 'tools/source_compliance.py'
       - 'tools/standard_*.py'
       - 'sdk/**'
       - 'docker/**'
       - 'tests/rpc_*/**'
       - 'tests/rpc_protocol_test.py'
+      - 'tests/test_source_compliance.py'
       - 'tests/native_local_oracle.cpp'
       - 'examples/rpc_*/**'
       - 'test_plans/rpc_*.json'
@@ -45,7 +47,9 @@ jobs:
           CDO_BENCHMARK_DIR="$PWD/work/patched/Benchmarks" work/native_local_oracle > work/rpc-reports/native_local_values.csv
       - name: Verify protocol rules and local oracle against C++
         shell: bash
-        run: python3 tests/rpc_protocol_test.py --native-csv work/rpc-reports/native_local_values.csv --dataset work/patched/Benchmarks | tee work/rpc-reports/protocol.log
+        run: |
+          python3 tests/test_source_compliance.py
+          python3 tests/rpc_protocol_test.py --native-csv work/rpc-reports/native_local_values.csv --dataset work/patched/Benchmarks | tee work/rpc-reports/protocol.log
       - name: Test two algorithms across 20 original-case runs
         shell: bash
         run: |

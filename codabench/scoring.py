@@ -13,7 +13,9 @@ def main():
     a.output.mkdir(parents=True,exist_ok=True)
     scores=a.output/'scores.json'
     audit_path=a.output/'communication_audit.json'
-    require(not scores.exists() and not audit_path.exists(),'Use a fresh scoring directory')
+    compliance_path=a.output/'compliance_review.json'
+    require(not scores.exists() and not audit_path.exists() and not compliance_path.exists(),
+            'Use a fresh scoring directory')
     envelope=read_json(a.input/'evaluation.json')
     policy=read_json(a.program/'policy.json')
     m=validate_evaluation(envelope,policy,a.program/'public.pem')
@@ -23,7 +25,17 @@ def main():
             'algorithm_id':receipt['algorithm_id'],'dataset':receipt['dataset'],
             'runs':[{'case':r['case'],'seed':r['seed'],'audit':r['communication_audit']} for r in runs],
             'interpretation':'Centralization indicators are heuristic review signals, not proof of centralized decision-making or automatic grounds for rejection. The audit covers only messages accepted by the evaluator broker.'}
+    source_review=receipt['source_review']
+    hub_flags=[{'case':r['case'],'seed':r['seed'],
+                'review_required':r['communication_audit']['centralization_review_required'],
+                'reasons':r['communication_audit']['centralization_review_reasons']} for r in runs]
+    compliance={'schema':'cdo.compliance-review-report.v1',
+                'algorithm_id':receipt['algorithm_id'],'dataset':receipt['dataset'],
+                'source_review':source_review,'communication_hub_review':hub_flags,
+                'manual_review_required':source_review['review_required'] or any(x['review_required'] for x in hub_flags),
+                'interpretation':'Static source findings and traffic concentration are manual-review signals only. They do not prove centralization and are not automatic rejection grounds.'}
     write_json(audit_path,report)
+    write_json(compliance_path,compliance)
     write_json(scores,m)
-    print('Pilot scores and communication audit verified',flush=True)
+    print('Pilot scores and compliance review verified',flush=True)
 if __name__=='__main__': main()

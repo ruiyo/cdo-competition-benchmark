@@ -26,6 +26,10 @@ AUDIT_FIELDS={'schema','events','chain_sha256','events_per_sender','chain_sha256
               'max_receiver_event_share','max_sender_peer_coverage',
               'max_receiver_source_coverage','sender_event_hhi','receiver_event_hhi',
               'centralization_review_required','centralization_review_reasons'}
+SOURCE_REVIEW_RULES={'network_or_ipc','process_control','dynamic_loading','shared_memory',
+                     'mpi_runtime','environment_introspection','host_filesystem_api',
+                     'protected_path_reference','source_parse_error','source_scan_size_limit'}
+SOURCE_REVIEW_FIELDS={'schema','files_scanned','matches','matches_truncated','review_required'}
 
 def require(ok,msg):
     if not ok: raise ValueError(msg)
@@ -211,12 +215,43 @@ def validate_communication_audit(audit,nodes,expected_events):
     return audit
 
 
+def validate_source_review(report):
+    """Validate the signed, bounded static source-review summary."""
+    require(isinstance(report,dict) and set(report)==SOURCE_REVIEW_FIELDS,
+            'Invalid source review fields')
+    require(report['schema']=='cdo.source-review.v1','Unsupported source review schema')
+    require(type(report['files_scanned']) is int and 0<=report['files_scanned']<=2048,
+            'Invalid source review file count')
+    matches=report['matches']
+    require(isinstance(matches,list) and len(matches)<=128,'Invalid source review matches')
+    seen=set()
+    for item in matches:
+        require(isinstance(item,dict) and set(item)=={'file','line','rule'},
+                'Invalid source review finding')
+        name=item['file']
+        require(isinstance(name,str) and 0<len(name)<=512 and chr(0) not in name and
+                chr(92) not in name and not name.startswith('/') and
+                all(part not in ('','.','..') for part in name.split('/')),
+                'Invalid source review path')
+        require(type(item['line']) is int and item['line']>0,'Invalid source review line')
+        require(isinstance(item['rule'],str) and item['rule'] in SOURCE_REVIEW_RULES,
+                'Unknown source review rule')
+        key=(name,item['line'],item['rule'])
+        require(key not in seen,'Duplicate source review finding')
+        seen.add(key)
+    require(type(report['matches_truncated']) is bool and type(report['review_required']) is bool,
+            'Invalid source review flags')
+    require(report['review_required']==(bool(matches) or report['matches_truncated']),
+            'Source review flag mismatch')
+    return report
+
+
 def validate_receipt(envelope,policy,key):
     require(isinstance(envelope,dict) and set(envelope)=={'receipt','signature'},'Invalid signed envelope')
     r=envelope['receipt']
     require(isinstance(r,dict),'Invalid receipt')
     signature(r,key,envelope['signature'])
-    require(set(r)=={'schema','status','policy_sha256','submission_sha256','algorithm_id','language','dataset','case','seed','fes_per_node','communication_events_total','communicated_population_total','communication_audit','metrics'},'Unexpected receipt fields')
+    require(set(r)=={'schema','status','policy_sha256','submission_sha256','algorithm_id','language','dataset','case','seed','fes_per_node','communication_events_total','communicated_population_total','communication_audit','source_review','metrics'},'Unexpected receipt fields')
     require(r['schema']==SCHEMA and r['status']=='pass' and r['policy_sha256']==digest(canonical(policy)),'Receipt policy mismatch')
     require(isinstance(r['submission_sha256'],str) and re.fullmatch(r'[a-f0-9]{64}',r['submission_sha256']),'Invalid submission digest')
     require(isinstance(r['algorithm_id'],str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}',r['algorithm_id']) and r['language'] in ('python','cpp'),'Invalid submission identity')
@@ -231,5 +266,6 @@ def validate_receipt(envelope,policy,key):
     e,p=r['communication_events_total'],r['communicated_population_total']
     require(type(e) is int and type(p) is int and e>=0 and p>=0,'Invalid communication counters')
     validate_communication_audit(r['communication_audit'],policy['nodes'],e)
+    validate_source_review(r['source_review'])
     require(m['fes_total']==sum(f) and m['disagreement']>=0 and m['communication_cost_mean']==(e+p)/len(f),'Score/counter mismatch')
     return m

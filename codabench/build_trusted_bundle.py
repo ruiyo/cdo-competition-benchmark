@@ -14,7 +14,7 @@ from contract import require
 ROOT=Path(__file__).resolve().parents[1]
 HERE=Path(__file__).resolve().parent
 TOOL_NAMES=('common.py','standard_dataset.py','standard_evaluation.py','standard_runtime.py',
-            'competition.py','agent_protocol.py','batch_oracle.py','audit.py','rpc_competition.py')
+            'competition.py','agent_protocol.py','batch_oracle.py','audit.py','rpc_competition.py','source_compliance.py')
 COLUMNS=[('Fitness','fitness','asc',8),('Consensus error','disagreement','asc',12),
          ('Mean communication cost','communication_cost_mean','asc',3),
          ('Total FEs','fes_total','asc',0),('Minimum FEs per node','fes_min','desc',0),
