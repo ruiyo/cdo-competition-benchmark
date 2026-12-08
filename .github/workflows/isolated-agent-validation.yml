@@ -97,6 +97,16 @@ jobs:
                   if name=='independent': assert e==p==c==0
                   elif name=='isolation': assert e>0 and p==0 and c==e
                   else: assert e>0 and p==e and c==2*e
+              for r in load(name+'/runs.json'):
+                  profile=load(name+'/'+r['case']+'_'+str(r['seed'])+'.profile.json')
+                  audit=profile['communication_audit']
+                  assert audit['schema']=='cdo.communication-audit.v1'
+                  assert audit['events']==r['communication_events_total']
+                  assert audit['events_per_sender']==r['events_per_node']
+                  assert len(audit['chain_sha256'])==64
+                  if audit['events']:
+                      assert audit['chain_sha256']!='0'*64
+                  assert len(audit['chain_sha256_per_sender'])==len(r['events_per_node'])
           logs=list((root/'isolation/F1_2026.logs').glob('node_*.stderr.log'))
           assert len(logs)==20
           print('RPC_ACCEPTANCE_PASS: 20 trusted-process runs, 2 Docker runs, forbidden request rejected')

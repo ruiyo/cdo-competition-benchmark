@@ -4,7 +4,7 @@
 
 支持 Python 和 C++ 算法。使用者只需实现单个智能体的优化逻辑并提交算法源码，评测框架负责创建多智能体、分配测试问题、管理通信、统计函数评价次数并计算最终结果。算法可自主设计搜索算子、种群规模、参数更新和协作策略。
 
-**在线评测使用 [Codabench](https://www.codabench.org/)。目前在线开发模式仅适用于组织者审核过的可信代码，须保持竞赛未公开，不接收陌生参赛者；普通进程不是安全隔离边界。正式竞赛的综合排名规则尚未确定。**
+**在线评测使用 [Codabench](https://www.codabench.org/)。旧版 `CDO_Trusted_*` 包含公开开发集配置及矩阵，只适用于组织者可信代码自测，不得用于隐藏数据或陌生参赛者。新的安全试点包不携带 Benchmark 数据，参赛算法由管理员授权的 Bridge 在独立 Docker Agent 容器中运行；部署仍需 Codabench Worker 管理员批准，尚未取得公开竞赛安全认证。**
 
 ## 目录
 
@@ -39,8 +39,8 @@ flowchart LR
 
 | 文件 | 用途 |
 | --- | --- |
-| `CDO_Trusted_Smoke_v082.zip` | 快速优化竞赛创建包 |
-| `CDO_Trusted_Full_v082.zip` | 完整预算竞赛创建包 |
+| `CDO_Trusted_Smoke_v082.zip` | 旧版可信代码快速测试包（包含公开开发数据；仅限组织者自测） |
+| `CDO_Trusted_Full_v082.zip` | 旧版可信代码完整预算包（包含公开开发数据；仅限组织者自测） |
 | `MASOIE_Submission.zip` | MASOIE C++ 算法提交包 |
 | `CCSA_DES_Submission.zip` | CCSA-DES Python 算法提交包 |
 | `Python_Example_Submission.zip` | Python SDK 接口示例 |

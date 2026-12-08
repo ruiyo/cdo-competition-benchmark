@@ -58,6 +58,12 @@ async def protocol():
     r=await call(1,'receive',peer=0,tag=43,block=True)
     assert r['message']['kind']=='scalar' and r['message']['value']==5
     assert s.events[0]==2 and s.population[0]==2
+    audit=s.profile['communication_audit']
+    assert audit['schema']=='cdo.communication-audit.v1'
+    assert audit['events']==2 and audit['events_per_sender']==[2,0,0,0]
+    assert audit['chain_sha256']!='0'*64
+    assert audit['chain_sha256_per_sender'][0]!='0'*64
+    assert audit['chain_sha256_per_sender'][1:] == ['0'*64]*3
     pending=asyncio.create_task(call(1,'receive',peer=0,tag=99,block=True))
     await asyncio.sleep(0)
     assert not pending.done()

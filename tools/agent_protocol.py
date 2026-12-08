@@ -5,6 +5,7 @@ count, sender identity, final score, topology, or global oracle is accepted.
 """
 from __future__ import annotations
 import asyncio
+import hashlib
 import math
 import json
 import time
@@ -109,11 +110,35 @@ class Session:
         self.mail = [deque() for _ in range(self.n)]
         self.bytes = [0]*self.n
         self.changed = [asyncio.Event() for _ in range(self.n)]
+        self.audit_events=0
+        self.audit_head='0'*64
+        self.audit_events_per_node=[0]*self.n
+        self.audit_head_per_node=['0'*64 for _ in range(self.n)]
         self.profile={'requests':{},'request_bytes':0,'response_bytes':0,
                       'json_decode_seconds':0.0,'json_encode_seconds':0.0,
                       'binary_decode_seconds':0.0,'binary_encode_seconds':0.0,
                       'oracle_compute_seconds':0.0,'max_queued_payload_bytes':0,
-                      'min_host_mem_available_kib':None}
+                      'min_host_mem_available_kib':None,
+                      'communication_audit':{'schema':'cdo.communication-audit.v1',
+                          'events':0,'chain_sha256':'0'*64,
+                          'events_per_sender':[0]*self.n,
+                          'chain_sha256_per_sender':['0'*64 for _ in range(self.n)]}}
+
+    def audit_send(self, sender, receiver, tag, kind, individuals, payload_bytes):
+        # Hash-chain metadata only; never persist candidate vectors or scalar values.
+        event={'sequence':self.audit_events+1,'sender':sender,'receiver':receiver,
+               'tag':tag,'kind':kind,'individuals':individuals,
+               'payload_bytes':payload_bytes,'monotonic_ns':time.monotonic_ns()}
+        encoded=json.dumps(event,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+        self.audit_head=hashlib.sha256(bytes.fromhex(self.audit_head)+encoded).hexdigest()
+        self.audit_events+=1
+        self.audit_events_per_node[sender]+=1
+        self.audit_head_per_node[sender]=hashlib.sha256(bytes.fromhex(self.audit_head_per_node[sender])+encoded).hexdigest()
+        audit=self.profile['communication_audit']
+        audit['events']=self.audit_events
+        audit['chain_sha256']=self.audit_head
+        audit['events_per_sender']=list(self.audit_events_per_node)
+        audit['chain_sha256_per_sender']=list(self.audit_head_per_node)
 
     def status(self, i):
         return {'fes':self.fes[i], 'max_fes':self.budget,
@@ -191,6 +216,7 @@ class Session:
             self.mail[j].append((message,size));self.bytes[j]+=size
             self.profile['max_queued_payload_bytes']=max(self.profile['max_queued_payload_bytes'],sum(self.bytes))
             self.events[i]+=1;self.population[i]+=count
+            self.audit_send(i,j,tag,'vectors' if op=='send_vectors' else 'scalar',count,size)
             self.changed[j].set()
             return {'delivered':True,**self.status(i)}
         if op=='receive':
