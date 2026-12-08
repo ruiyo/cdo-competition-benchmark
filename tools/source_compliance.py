@@ -35,6 +35,7 @@ CPP_RULES=(
     (re.compile(r'\b(shm_open|mmap|munmap)\s*\('),'shared_memory'),
     (re.compile(r'\b(getenv)\s*\('),'environment_introspection'),
     (re.compile(r'\b(dlopen|dlsym)\s*\('),'dynamic_loading'),
+    (re.compile(r'\b(?:node_id|nodeId)\s*==\s*\d+\b|\b\d+\s*==\s*(?:node_id|nodeId)\b'),'leader_role_specialization'),
     (re.compile(r'#\s*include\s*[<"](?:sys/socket.h|arpa/inet.h|netinet/in.h)[>"]'),'network_or_ipc'),
     (re.compile(r'#\s*include\s*[<"](?:sys/mman.h|sys/shm.h|sys/ipc.h)[>"]'),'shared_memory'),
 )
@@ -90,8 +91,18 @@ def scan_submission(root: Path) -> dict:
             except SyntaxError as exc:
                 add(rel,exc.lineno or 1,'source_parse_error')
                 continue
+            def node_id_expr(expr):
+                return ((isinstance(expr,ast.Name) and expr.id in ('node_id','nodeId')) or
+                        (isinstance(expr,ast.Attribute) and expr.attr in ('node_id','nodeId')))
             for node in ast.walk(tree):
-                if isinstance(node,ast.Import):
+                if isinstance(node,ast.Compare):
+                    left_match=node_id_expr(node.left)
+                    right_match=any(node_id_expr(x) for x in node.comparators)
+                    numeric=(any(isinstance(x,ast.Constant) and type(x.value) is int for x in node.comparators) or
+                             (isinstance(node.left,ast.Constant) and type(node.left.value) is int))
+                    if (left_match or right_match) and numeric:
+                        add(rel,node.lineno,'leader_role_specialization')
+                elif isinstance(node,ast.Import):
                     for alias in node.names:
                         top=alias.name.split('.')[0]
                         rule=IMPORT_RULES.get(top)

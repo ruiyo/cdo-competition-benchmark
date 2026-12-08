@@ -227,6 +227,13 @@ jobs:
               compliance=read(lang+'/score/compliance_review.json')
               assert compliance['schema']=='cdo.compliance-review-report.v1'
               assert compliance['source_review']==r['source_review']
+              assert compliance['interface_compliant'] and compliance['communication_audit_verified']
+              assert compliance['sandbox_mode']=='docker_isolated_prototype'
+              assert compliance['sandbox_security_certified'] is False
+              expected_manual=compliance['source_review']['review_required'] or any(x['review_required'] for x in compliance['communication_hub_review'])
+              expected_central=any(m['rule']=='leader_role_specialization' for m in compliance['source_review']['matches']) or any(x['review_required'] for x in compliance['communication_hub_review'])
+              assert compliance['manual_review_required']==expected_manual
+              assert compliance['centralized_behavior_review_required']==expected_central
               for x,v in zip(audit_report['runs'],rows):
                   assert x['audit']==v['communication_audit']
                   assert not any(k in x['audit'] for k in ('vectors','messages','values','payloads'))
@@ -255,7 +262,7 @@ jobs:
                   'baseline_positive_runs':baseline_runs,
                   'actual_fes_per_node':40,'cases':policy['cases'],'seeds':policy['seeds'],
                   'scores':py,'communication_audit_signed_and_exported':True,
-                  'source_review_signed_and_exported':True,
+                  'source_review_signed_and_exported':True,'compliance_status_fields_verified':True,
                   'invalid_archive_rejected':True,'tampered_receipt_rejected':True,
                   'partial_run_rejected':multi,'missing_bridge_failed_closed':True,'isolated_backend':'docker/binary/unix',
                   'official_codabench_import_tested':False,'hosted_worker_approved':False,

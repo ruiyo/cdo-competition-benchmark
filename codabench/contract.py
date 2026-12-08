@@ -28,7 +28,8 @@ AUDIT_FIELDS={'schema','events','chain_sha256','events_per_sender','chain_sha256
               'centralization_review_required','centralization_review_reasons'}
 SOURCE_REVIEW_RULES={'network_or_ipc','process_control','dynamic_loading','shared_memory',
                      'mpi_runtime','environment_introspection','host_filesystem_api',
-                     'protected_path_reference','source_parse_error','source_scan_size_limit'}
+                     'protected_path_reference','source_parse_error','source_scan_size_limit',
+                     'leader_role_specialization'}
 SOURCE_REVIEW_FIELDS={'schema','files_scanned','matches','matches_truncated','review_required'}
 
 def require(ok,msg):

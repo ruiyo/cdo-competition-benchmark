@@ -32,8 +32,11 @@ def main():
     compliance={'schema':'cdo.compliance-review-report.v1',
                 'algorithm_id':receipt['algorithm_id'],'dataset':receipt['dataset'],
                 'source_review':source_review,'communication_hub_review':hub_flags,
+                'interface_compliant':True,'communication_audit_verified':True,
+                'sandbox_mode':'docker_isolated_prototype','sandbox_security_certified':False,
+                'centralized_behavior_review_required':any(m['rule']=='leader_role_specialization' for m in source_review['matches']) or any(x['review_required'] for x in hub_flags),
                 'manual_review_required':source_review['review_required'] or any(x['review_required'] for x in hub_flags),
-                'interpretation':'Static source findings and traffic concentration are manual-review signals only. They do not prove centralization and are not automatic rejection grounds.'}
+                'interpretation':'A valid receipt means the standard interface completed without a protocol violation. Static source findings and traffic concentration are manual-review signals only; Docker prototype execution is not a public security certification.'}
     write_json(audit_path,report)
     write_json(compliance_path,compliance)
     write_json(scores,m)
