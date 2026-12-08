@@ -20,7 +20,9 @@ tools/agent_protocol.py 由评测器绑定进程身份，算法请求中不接�
 
 评测回执会签名携带上述审计摘要。Codabench scoring 在验证签名后额外输出 communication_audit.json，供组织者复核。报告包含发送/接收事件份额、HHI 集中度和邻居覆盖率；若单一节点连接覆盖至少一半其他节点且承担至少一半的发送或接收事件，则标记 receiver_hub / sender_hub，要求人工复核。该规则只是保守启发式：星形拓扑、合法中继也可能触发；多跳信息汇聚也可能不触发。它不自动淘汰算法，也不能证明算法不存在集中式决策。审计仅覆盖通过受控 Broker 的消息，不能发现 Broker 之外的行为，隔离仍是必要条件。
 
-静态扫描仅是源码审查提示，可能存在误报，也无法发现动态构造或混淆后的访问；显式 leader 分支也可能属于合法的领导者/协调者算法，命中项必须结合源码、通信拓扑和实际行为人工复核，不自动淘汰。没有命中也不等于证明算法分布式。运行时隔离和接口约束仍是安全边界。\n\n这些检查可以拒绝通过标准 SDK 发起的越权请求，但不能约束同一主机上运行的恶意进程。因此，Process 后端仅供可信本地开发，不是正式竞赛安全边界。
+静态扫描仅是源码审查提示，可能存在误报，也无法发现动态构造或混淆后的访问；显式 leader 分支也可能属于合法的领导者/协调者算法，命中项必须结合源码、通信拓扑和实际行为人工复核，不自动淘汰。没有命中也不等于证明算法分布式。运行时隔离和接口约束仍是安全边界。
+
+这些检查可以拒绝通过标准 SDK 发起的越权请求，但不能约束同一主机上运行的恶意进程。因此，Process 后端仅供可信本地开发，不是正式竞赛安全边界。
 
 ## 4. 正式隔离执行
 
@@ -48,6 +50,6 @@ Docker 隔离依赖 Worker 管理员的 Docker daemon 和主机配置。不能�
 
 每次提交至少执行：清单、源码包路径、文件类型和大小检查；标准协议负向测试；Docker 隔离探针；正常邻居通信与局部评价正向测试；完整 FE 和最终解独立评分。组织者还应检查 communication_audit.json 中的消息集中度、节点收发份额及 hub 提示；命中提示时结合算法源码、拓扑和消息流程进行人工复核。
 
-合规报告分开记录 interface_compliant（协议负向测试）、sandbox_probe_passed（隔离探针）、communication_audit_passed（通信审计）和 centralized_behavior_review（需结合规则、源码及行为证据人工审查）。不得把算法运行成功或通信只经过邻居直接表述为已证明不存在集中式决策。
+Codabench 的 compliance_review.json 分开记录 interface_compliant（标准接口执行成功）、communication_audit_verified（签名回执及通信计数验证通过）、source_review（源码静态扫描结果）、centralized_behavior_review_required（领导者分支或通信枢纽需要人工复核）、sandbox_mode（当前为 docker_isolated_prototype）和 sandbox_security_certified（当前为 false）。manual_review_required 表示源码或通信行为存在需要复核的信号。该报告不把 Docker 原型测试等同于正式安全认证。不得把算法运行成功或通信只经过邻居直接表述为已证明不存在集中式决策。
 
 自动检测无法在一般情形下证明算法在数学意义上不是集中式算法。竞赛应通过信息访问强制隔离、明确规则、行为测试和人工复核共同判定。
