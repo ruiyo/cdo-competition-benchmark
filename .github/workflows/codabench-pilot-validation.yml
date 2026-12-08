@@ -120,6 +120,14 @@ jobs:
             ingest "$root/ingested" "$root/prediction"
             score "$root/prediction" "$root/score"
           done
+          # A deliberate leader-style submission must complete, but be marked for manual review.
+          if [ "$PROFILE" = single ]; then
+            root="$out/centralized_probe"; mkdir -p "$root/ingested" "$root/prediction" "$root/score"
+            python3 codabench/package_submission.py tests/rpc_centralized_probe "$out/centralized_probe.zip"
+            python3 -m zipfile -e "$out/centralized_probe.zip" "$root/ingested"
+            ingest "$root/ingested" "$root/prediction"
+            score "$root/prediction" "$root/score"
+          fi
           # Exercise the actual baseline adapters through the same standard platform path.
           # These are interface runs at a deliberately small threshold, not quality comparisons.
           if [ "$PROFILE" = multi ]; then
@@ -247,6 +255,7 @@ jobs:
               else:
                   assert r['metrics']==py and py['fes_total']==800
           baseline_runs=0
+          centralization_probe_runs=0
           if multi:
               for algo,expected_fes in [('ccsa_des_sdk',172),('masoie_sdk',1800)]:
                   receipt=read(algo+'/prediction/evaluation.json')['receipt']
@@ -257,12 +266,21 @@ jobs:
                       assert v['metrics']['communication_cost_mean']==(v['communication_events_total']+v['communicated_population_total'])/n[v['case']]
                   assert receipt['scores']==read(algo+'/score/scores.json')
                   baseline_runs+=len(pairs)
+          if not multi:
+              probe=read('centralized_probe/prediction/evaluation.json')['receipt']
+              compliance=read('centralized_probe/score/compliance_review.json')
+              assert any(m['rule']=='leader_role_specialization' for m in probe['source_review']['matches'])
+              assert compliance['centralized_behavior_review_required'] is True
+              assert compliance['manual_review_required'] is True
+              assert compliance['interface_compliant'] is True
+              centralization_probe_runs=1
           report={'status':'pass','profile':os.environ['PROFILE'],'python_cpp_exact_scores':True,
-                  'runs_per_submission':len(pairs),'total_positive_runs':2*len(pairs)+baseline_runs,
+                  'runs_per_submission':len(pairs),'total_positive_runs':2*len(pairs)+baseline_runs+centralization_probe_runs,
                   'baseline_positive_runs':baseline_runs,
                   'actual_fes_per_node':40,'cases':policy['cases'],'seeds':policy['seeds'],
                   'scores':py,'communication_audit_signed_and_exported':True,
                   'source_review_signed_and_exported':True,'compliance_status_fields_verified':True,
+                  'centralization_probe_review_flagged':centralization_probe_runs==1,
                   'invalid_archive_rejected':True,'tampered_receipt_rejected':True,
                   'partial_run_rejected':multi,'missing_bridge_failed_closed':True,'isolated_backend':'docker/binary/unix',
                   'official_codabench_import_tested':False,'hosted_worker_approved':False,

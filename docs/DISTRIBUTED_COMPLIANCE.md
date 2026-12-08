@@ -48,7 +48,7 @@ Docker 隔离依赖 Worker 管理员的 Docker daemon 和主机配置。不能�
 
 ## 6. 合规验证与报告
 
-每次提交至少执行：清单、源码包路径、文件类型和大小检查；标准协议负向测试；Docker 隔离探针；正常邻居通信与局部评价正向测试；完整 FE 和最终解独立评分。组织者还应检查 communication_audit.json 中的消息集中度、节点收发份额及 hub 提示；命中提示时结合算法源码、拓扑和消息流程进行人工复核。
+每次提交至少执行：清单、源码包路径、文件类型和大小检查；标准协议负向测试；Docker 隔离探针；正常邻居通信与局部评价正向测试；完整 FE 和最终解独立评分。组织者还应检查 communication_audit.json 中的消息集中度、节点收发份额及 hub 提示；命中提示时结合算法源码、拓扑和消息流程进行人工复核。 CI 另有一个显式 Leader 分支探针：该算法应能完成接口评测，但必须在 source_review 中命中 leader_role_specialization，并在 compliance_review.json 中触发 centralized_behavior_review_required；这验证了系统会标记复核而不是自动拒绝。
 
 Codabench 的 compliance_review.json 分开记录 interface_compliant（标准接口执行成功）、communication_audit_verified（签名回执及通信计数验证通过）、source_review（源码静态扫描结果）、centralized_behavior_review_required（领导者分支或通信枢纽需要人工复核）、sandbox_mode（当前为 docker_isolated_prototype）和 sandbox_security_certified（当前为 false）。manual_review_required 表示源码或通信行为存在需要复核的信号。该报告不把 Docker 原型测试等同于正式安全认证。不得把算法运行成功或通信只经过邻居直接表述为已证明不存在集中式决策。
 

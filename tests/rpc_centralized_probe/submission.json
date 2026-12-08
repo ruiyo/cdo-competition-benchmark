@@ -1,0 +1,7 @@
+{
+  "schema": "cdo.submission.v1",
+  "api": "cdo.agent.jsonl.v1",
+  "algorithm_id": "centralized_review_probe",
+  "language": "python",
+  "entrypoint": "agent.py"
+}
