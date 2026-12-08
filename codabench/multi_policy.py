@@ -6,14 +6,14 @@ is owned by the organizer; complete case/seed coverage is mandatory.
 from __future__ import annotations
 import math
 import re
-from contract import SCHEMA,METRICS,canonical,digest,require,signature,validate_receipt
+from contract import SCHEMA,METRICS,canonical,digest,require,signature,validate_receipt,validate_communication_audit
 
 MULTI_SCHEMA='cdo.codabench.receipt.v2'
 DATASET={'id':'cdo-2025','version':'35d670dcbdeaeacb41d1a8df3ad111d591eb294e+f11-fix'}
 CASE_NODES={f'F{i}':20 if i<=8 else 40 if i<=16 or i>=25 else 81 for i in range(1,29)}
 PLAN_FIELDS={'schema','dataset','cases','seeds','max_fes_per_node','termination','timeout_seconds'}
 RUNTIME={'backend':'docker','transport':'binary','channel':'unix'}
-ROW_FIELDS={'case','seed','fes_per_node','communication_events_total','communicated_population_total','metrics'}
+ROW_FIELDS={'case','seed','fes_per_node','communication_events_total','communicated_population_total','communication_audit','metrics'}
 
 def make_policy(plan,actual_nodes=None):
     require(isinstance(plan,dict) and set(plan)==PLAN_FIELDS and plan['schema']=='cdo.test-plan.v1' and plan['dataset']==DATASET,'Invalid pilot plan')
@@ -68,6 +68,7 @@ def check_row(row,policy):
     require(all(type(v) in (int,float) and math.isfinite(v) for v in m.values()),'Non-finite metric')
     e,p=row['communication_events_total'],row['communicated_population_total']
     require(type(e) is int and type(p) is int and e>=0 and p>=0,'Invalid communication counts')
+    validate_communication_audit(row['communication_audit'],n,e)
     require(type(m['fes_total']) is int and m['fes_total']==sum(f),'FE sum mismatch')
     require(m['disagreement']>=0 and m['communication_cost_mean']==(e+p)/n,'Communication or consensus mismatch')
     return case,seed
@@ -102,6 +103,7 @@ def make_receipt(data,manifest,summary,records,policy):
         rows.append({'case':r['case'],'seed':r['seed'],'fes_per_node':r['fes_per_node'],
                      'communication_events_total':r['communication_events_total'],
                      'communicated_population_total':r['communicated_population_total'],
+                     'communication_audit':r['communication_audit'],
                      'metrics':{'fitness':r['metrics']['fitness'],'disagreement':r['metrics']['disagreement'],
                                 'communication_cost_mean':r['communication_cost_mean'],'fes_total':r['fes_total']}})
     scores=aggregate(rows,policy)

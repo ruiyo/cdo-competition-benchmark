@@ -113,7 +113,10 @@ class Session:
         self.audit_events=0
         self.audit_head='0'*64
         self.audit_events_per_node=[0]*self.n
+        self.audit_events_per_receiver=[0]*self.n
         self.audit_head_per_node=['0'*64 for _ in range(self.n)]
+        self.audit_unique_outbound_peers=[set() for _ in range(self.n)]
+        self.audit_unique_inbound_senders=[set() for _ in range(self.n)]
         self.profile={'requests':{},'request_bytes':0,'response_bytes':0,
                       'json_decode_seconds':0.0,'json_encode_seconds':0.0,
                       'binary_decode_seconds':0.0,'binary_encode_seconds':0.0,
@@ -122,7 +125,18 @@ class Session:
                       'communication_audit':{'schema':'cdo.communication-audit.v1',
                           'events':0,'chain_sha256':'0'*64,
                           'events_per_sender':[0]*self.n,
-                          'chain_sha256_per_sender':['0'*64 for _ in range(self.n)]}}
+                          'chain_sha256_per_sender':['0'*64 for _ in range(self.n)],
+                          'events_per_receiver':[0]*self.n,
+                          'unique_outbound_peers_per_sender':[0]*self.n,
+                          'unique_inbound_senders_per_receiver':[0]*self.n,
+                          'max_sender_event_share':0.0,
+                          'max_receiver_event_share':0.0,
+                          'max_sender_peer_coverage':0.0,
+                          'max_receiver_source_coverage':0.0,
+                          'sender_event_hhi':0.0,
+                          'receiver_event_hhi':0.0,
+                          'centralization_review_required':False,
+                          'centralization_review_reasons':[]}}
 
     def audit_send(self, sender, receiver, tag, kind, individuals, payload_bytes):
         # Hash-chain metadata only; never persist candidate vectors or scalar values.
@@ -133,12 +147,43 @@ class Session:
         self.audit_head=hashlib.sha256(bytes.fromhex(self.audit_head)+encoded).hexdigest()
         self.audit_events+=1
         self.audit_events_per_node[sender]+=1
+        self.audit_events_per_receiver[receiver]+=1
+        self.audit_unique_outbound_peers[sender].add(receiver)
+        self.audit_unique_inbound_senders[receiver].add(sender)
         self.audit_head_per_node[sender]=hashlib.sha256(bytes.fromhex(self.audit_head_per_node[sender])+encoded).hexdigest()
+        senders=list(self.audit_events_per_node)
+        receivers=list(self.audit_events_per_receiver)
+        outbound=[len(peers) for peers in self.audit_unique_outbound_peers]
+        inbound=[len(peers) for peers in self.audit_unique_inbound_senders]
+        total=self.audit_events
+        sender_shares=[value/total for value in senders] if total else [0.0]*self.n
+        receiver_shares=[value/total for value in receivers] if total else [0.0]*self.n
+        reasons=[]
+        if self.n>=4:
+            threshold=self.n//2
+            for node in range(self.n):
+                if inbound[node]>=threshold and receiver_shares[node]>=0.5:
+                    reasons.append(f'receiver_hub:{node}')
+                if outbound[node]>=threshold and sender_shares[node]>=0.5:
+                    reasons.append(f'sender_hub:{node}')
         audit=self.profile['communication_audit']
-        audit['events']=self.audit_events
-        audit['chain_sha256']=self.audit_head
-        audit['events_per_sender']=list(self.audit_events_per_node)
-        audit['chain_sha256_per_sender']=list(self.audit_head_per_node)
+        audit.update({
+            'events':total,
+            'chain_sha256':self.audit_head,
+            'events_per_sender':senders,
+            'chain_sha256_per_sender':list(self.audit_head_per_node),
+            'events_per_receiver':receivers,
+            'unique_outbound_peers_per_sender':outbound,
+            'unique_inbound_senders_per_receiver':inbound,
+            'max_sender_event_share':max(sender_shares,default=0.0),
+            'max_receiver_event_share':max(receiver_shares,default=0.0),
+            'max_sender_peer_coverage':max(outbound,default=0)/max(1,self.n-1),
+            'max_receiver_source_coverage':max(inbound,default=0)/max(1,self.n-1),
+            'sender_event_hhi':math.fsum(x*x for x in sender_shares),
+            'receiver_event_hhi':math.fsum(x*x for x in receiver_shares),
+            'centralization_review_required':bool(reasons),
+            'centralization_review_reasons':reasons,
+        })
 
     def status(self, i):
         return {'fes':self.fes[i], 'max_fes':self.budget,

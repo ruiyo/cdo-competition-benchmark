@@ -15,6 +15,27 @@ from multi_policy import make_policy,make_receipt,validate_evaluation,aggregate,
 from build_bundle import build
 from codabench_contract_test import rejects,archive
 
+def audit_fixture(n):
+    return {'schema':'cdo.communication-audit.v1','events':2*n,'chain_sha256':'a'*64,
+            'events_per_sender':[2]*n,'chain_sha256_per_sender':['b'*64]*n,
+            'events_per_receiver':[2]*n,'unique_outbound_peers_per_sender':[2]*n,
+            'unique_inbound_senders_per_receiver':[2]*n,
+            'max_sender_event_share':1/n,'max_receiver_event_share':1/n,
+            'max_sender_peer_coverage':2/(n-1),'max_receiver_source_coverage':2/(n-1),
+            'sender_event_hhi':1/n,'receiver_event_hhi':1/n,
+            'centralization_review_required':False,'centralization_review_reasons':[]}
+
+def hub_audit_fixture(n):
+    return {'schema':'cdo.communication-audit.v1','events':n-1,'chain_sha256':'c'*64,
+            'events_per_sender':[0]+[1]*(n-1),'chain_sha256_per_sender':['0'*64]+['d'*64]*(n-1),
+            'events_per_receiver':[n-1]+[0]*(n-1),
+            'unique_outbound_peers_per_sender':[0]+[1]*(n-1),
+            'unique_inbound_senders_per_receiver':[n-1]+[0]*(n-1),
+            'max_sender_event_share':1/(n-1),'max_receiver_event_share':1.0,
+            'max_sender_peer_coverage':1/(n-1),'max_receiver_source_coverage':1.0,
+            'sender_event_hhi':1/(n-1),'receiver_event_hhi':1.0,
+            'centralization_review_required':True,'centralization_review_reasons':['receiver_hub:0']}
+
 def main():
     plan=json.loads((ROOT/'test_plans/codabench_multi_pilot.json').read_text())
     policy=make_policy(plan)
@@ -30,10 +51,20 @@ def main():
         rows.append({'status':'pass','dataset':policy['dataset'],'algorithm_id':'test','trust_model':'docker_isolated_prototype',
                      'case':case,'seed':seed,'fes_per_node':[40]*n,'communication_events_total':2*n,
                      'communicated_population_total':3*n,'communication_cost_mean':5.0,'fes_total':40*n,
+                     'communication_audit':audit_fixture(n),
                      'metrics':{'fitness':float(100+i),'disagreement':.5+i}})
     receipt=make_receipt(b'archive',manifest,summary,rows,policy)
     assert receipt['scores']['f1_fitness']==100.5 and receipt['scores']['f17_fes_total']==6480
     assert receipt['scores']['f25_disagreement']==7.0
+    assert not receipt['runs'][0]['communication_audit']['centralization_review_required']
+    hub_rows=copy.deepcopy(rows)
+    hub_n=policy['nodes_by_case'][hub_rows[0]['case']]
+    hub_rows[0]['communication_events_total']=hub_n-1
+    hub_rows[0]['communicated_population_total']=0
+    hub_rows[0]['communication_cost_mean']=(hub_n-1)/hub_n
+    hub_rows[0]['communication_audit']=hub_audit_fixture(hub_n)
+    hub_receipt=make_receipt(b'archive',manifest,summary,hub_rows,policy)
+    assert hub_receipt['runs'][0]['communication_audit']['centralization_review_required']
     with tempfile.TemporaryDirectory() as tmp:
         p=Path(tmp);key=p/'key';pub=p/'pub'
         subprocess.run(['openssl','genpkey','-algorithm','Ed25519','-out',str(key)],check=True)
@@ -51,6 +82,8 @@ def main():
             lambda r:r['runs'][0]['metrics'].__setitem__('communication_cost_mean',0),
             lambda r:r['runs'][0].__setitem__('seed',True),
             lambda r:r['runs'][0]['metrics'].__setitem__('disagreement',-1),
+            lambda r:r['runs'][0]['communication_audit'].__setitem__('events_per_receiver',[0]*len(r['runs'][0]['communication_audit']['events_per_receiver'])),
+            lambda r:r['runs'][0]['communication_audit'].__setitem__('centralization_review_required',True),
             lambda r:r['scores'].__setitem__('f1_fitness',0),
             lambda r:r['scores'].__setitem__('overall_fitness',1),
             lambda r:r.__setitem__('dataset',{}),

@@ -213,6 +213,17 @@ jobs:
                   assert v['fes_per_node']==[40]*n[v['case']]
                   assert v['metrics']['fes_total']==40*n[v['case']]
                   assert v['metrics']['communication_cost_mean']==(v['communication_events_total']+v['communicated_population_total'])/n[v['case']]
+                  audit=v['communication_audit']
+                  assert audit['schema']=='cdo.communication-audit.v1'
+                  assert audit['events']==v['communication_events_total']
+                  assert len(audit['chain_sha256'])==64
+                  assert len(audit['events_per_sender'])==n[v['case']]
+              audit_report=read(lang+'/score/communication_audit.json')
+              assert audit_report['schema']=='cdo.communication-audit-report.v1'
+              assert [(x['case'],x['seed']) for x in audit_report['runs']]==pairs
+              for x,v in zip(audit_report['runs'],rows):
+                  assert x['audit']==v['communication_audit']
+                  assert not any(k in x['audit'] for k in ('vectors','messages','values','payloads'))
               if multi:
                   assert r['scores']==py
                   for case in policy['cases']:
@@ -237,7 +248,8 @@ jobs:
                   'runs_per_submission':len(pairs),'total_positive_runs':2*len(pairs)+baseline_runs,
                   'baseline_positive_runs':baseline_runs,
                   'actual_fes_per_node':40,'cases':policy['cases'],'seeds':policy['seeds'],
-                  'scores':py,'invalid_archive_rejected':True,'tampered_receipt_rejected':True,
+                  'scores':py,'communication_audit_signed_and_exported':True,
+                  'invalid_archive_rejected':True,'tampered_receipt_rejected':True,
                   'partial_run_rejected':multi,'missing_bridge_failed_closed':True,'isolated_backend':'docker/binary/unix',
                   'official_codabench_import_tested':False,'hosted_worker_approved':False,
                   'public_security_certified':False,'official_ranking_defined':False,

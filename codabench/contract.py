@@ -14,12 +14,18 @@ from pathlib import Path
 
 MAX_ZIP=32*1024*1024
 MAX_FILES=2048
-MAX_RECEIPT=64*1024
+MAX_RECEIPT=256*1024
 MAX_MANIFEST=65536
 HEADER=struct.Struct('!I')
 SCHEMA='cdo.codabench.receipt.v1'
 METRICS=('fitness','disagreement','communication_cost_mean','fes_total')
 COMPONENT=re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z')
+AUDIT_FIELDS={'schema','events','chain_sha256','events_per_sender','chain_sha256_per_sender',
+              'events_per_receiver','unique_outbound_peers_per_sender',
+              'unique_inbound_senders_per_receiver','max_sender_event_share',
+              'max_receiver_event_share','max_sender_peer_coverage',
+              'max_receiver_source_coverage','sender_event_hhi','receiver_event_hhi',
+              'centralization_review_required','centralization_review_reasons'}
 
 def require(ok,msg):
     if not ok: raise ValueError(msg)
@@ -141,12 +147,76 @@ def signature(receipt,key,verify=None):
         result=subprocess.run(cmd+['-verify','-pubin','-sigfile',str(p/'sig')],capture_output=True,timeout=10)
         require(result.returncode==0,'Invalid evaluation signature')
 
+def validate_communication_audit(audit,nodes,expected_events):
+    """Validate broker counters and conservative centralization-review hints."""
+    require(type(nodes) is int and nodes>0 and type(expected_events) is int and expected_events>=0,
+            'Invalid audit dimensions')
+    require(isinstance(audit,dict) and set(audit)==AUDIT_FIELDS,'Invalid communication audit fields')
+    require(audit['schema']=='cdo.communication-audit.v1','Unsupported communication audit schema')
+    require(type(audit['events']) is int and audit['events']==expected_events,'Audit event count mismatch')
+    zero='0'*64
+    def valid_hash(value):
+        return isinstance(value,str) and re.fullmatch(r'[a-f0-9]{64}',value) is not None
+    require(valid_hash(audit['chain_sha256']),'Invalid global audit digest')
+    require((audit['chain_sha256']==zero)==(expected_events==0),'Global audit digest/count mismatch')
+    arrays=('events_per_sender','events_per_receiver','unique_outbound_peers_per_sender',
+            'unique_inbound_senders_per_receiver')
+    for name in arrays:
+        values=audit[name]
+        require(isinstance(values,list) and len(values)==nodes and
+                all(type(v) is int and v>=0 for v in values),'Invalid audit counter array: '+name)
+    senders=audit['events_per_sender'];receivers=audit['events_per_receiver']
+    outbound=audit['unique_outbound_peers_per_sender'];inbound=audit['unique_inbound_senders_per_receiver']
+    require(sum(senders)==expected_events and sum(receivers)==expected_events,'Audit counters do not reconcile')
+    require(all(outbound[i]<=min(senders[i],nodes-1) for i in range(nodes)) and
+            all(inbound[i]<=min(receivers[i],nodes-1) for i in range(nodes)),
+            'Audit peer coverage exceeds event counts')
+    hashes=audit['chain_sha256_per_sender']
+    require(isinstance(hashes,list) and len(hashes)==nodes and all(valid_hash(v) for v in hashes),
+            'Invalid per-sender audit digests')
+    require(all((hashes[i]==zero)==(senders[i]==0) for i in range(nodes)),
+            'Per-sender audit digest/count mismatch')
+    total=max(1,expected_events)
+    sender_shares=[v/total for v in senders]
+    receiver_shares=[v/total for v in receivers]
+    def concentration(shares):
+        return max(shares,default=0.0),math.fsum(x*x for x in shares)
+    max_sender,hhi_sender=concentration(sender_shares)
+    max_receiver,hhi_receiver=concentration(receiver_shares)
+    max_out=max(outbound,default=0)/max(1,nodes-1)
+    max_in=max(inbound,default=0)/max(1,nodes-1)
+    expected={'max_sender_event_share':max_sender,
+              'max_receiver_event_share':max_receiver,
+              'max_sender_peer_coverage':max_out,
+              'max_receiver_source_coverage':max_in,
+              'sender_event_hhi':hhi_sender,
+              'receiver_event_hhi':hhi_receiver}
+    for name,value in expected.items():
+        actual=audit[name]
+        require(type(actual) in (int,float) and math.isfinite(actual) and
+                math.isclose(actual,value,rel_tol=1e-12,abs_tol=1e-12),
+                'Communication audit summary mismatch: '+name)
+    reasons=[]
+    if nodes>=4 and expected_events:
+        threshold=nodes//2
+        for node in range(nodes):
+            if inbound[node]>=threshold and receiver_shares[node]>=0.5:
+                reasons.append(f'receiver_hub:{node}')
+            if outbound[node]>=threshold and sender_shares[node]>=0.5:
+                reasons.append(f'sender_hub:{node}')
+    require(type(audit['centralization_review_required']) is bool and
+            audit['centralization_review_required']==bool(reasons) and
+            audit['centralization_review_reasons']==reasons,
+            'Centralization review indicators do not match audit counters')
+    return audit
+
+
 def validate_receipt(envelope,policy,key):
     require(isinstance(envelope,dict) and set(envelope)=={'receipt','signature'},'Invalid signed envelope')
     r=envelope['receipt']
     require(isinstance(r,dict),'Invalid receipt')
     signature(r,key,envelope['signature'])
-    require(set(r)=={'schema','status','policy_sha256','submission_sha256','algorithm_id','language','dataset','case','seed','fes_per_node','communication_events_total','communicated_population_total','metrics'},'Unexpected receipt fields')
+    require(set(r)=={'schema','status','policy_sha256','submission_sha256','algorithm_id','language','dataset','case','seed','fes_per_node','communication_events_total','communicated_population_total','communication_audit','metrics'},'Unexpected receipt fields')
     require(r['schema']==SCHEMA and r['status']=='pass' and r['policy_sha256']==digest(canonical(policy)),'Receipt policy mismatch')
     require(isinstance(r['submission_sha256'],str) and re.fullmatch(r'[a-f0-9]{64}',r['submission_sha256']),'Invalid submission digest')
     require(isinstance(r['algorithm_id'],str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}',r['algorithm_id']) and r['language'] in ('python','cpp'),'Invalid submission identity')
@@ -160,5 +230,6 @@ def validate_receipt(envelope,policy,key):
     require(all(type(v) in (int,float) and math.isfinite(v) for v in m.values()),'Invalid score')
     e,p=r['communication_events_total'],r['communicated_population_total']
     require(type(e) is int and type(p) is int and e>=0 and p>=0,'Invalid communication counters')
+    validate_communication_audit(r['communication_audit'],policy['nodes'],e)
     require(m['fes_total']==sum(f) and m['disagreement']>=0 and m['communication_cost_mean']==(e+p)/len(f),'Score/counter mismatch')
     return m

@@ -23,6 +23,16 @@ def archive(items):
         for k,v in items:z.writestr(k,v)
     return b.getvalue()
 
+def audit_fixture(n):
+    return {'schema':'cdo.communication-audit.v1','events':n,'chain_sha256':'a'*64,
+            'events_per_sender':[1]*n,'chain_sha256_per_sender':['b'*64]*n,
+            'events_per_receiver':[1]*n,'unique_outbound_peers_per_sender':[1]*n,
+            'unique_inbound_senders_per_receiver':[1]*n,
+            'max_sender_event_share':1/n,'max_receiver_event_share':1/n,
+            'max_sender_peer_coverage':1/(n-1),'max_receiver_source_coverage':1/(n-1),
+            'sender_event_hhi':1/n,'receiver_event_hhi':1/n,
+            'centralization_review_required':False,'centralization_review_reasons':[]}
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         p=Path(tmp);key=p/'key';pub=p/'pub'
@@ -45,11 +55,18 @@ def main():
            'submission_sha256':'1'*64,'algorithm_id':'test','language':'python',
            'dataset':policy['dataset'],'case':'F1','seed':2026,'fes_per_node':[40]*20,
            'communication_events_total':20,'communicated_population_total':40,
+           'communication_audit':audit_fixture(20),
            'metrics':{'fitness':1.0,'disagreement':0.1,'communication_cost_mean':3.0,'fes_total':800}}
         signed={'receipt':r,'signature':signature(r,key)}
         assert validate_receipt(signed,policy,pub)==r['metrics']
         tampered=json.loads(canonical(signed));tampered['receipt']['metrics']['fitness']=0.0
         rejects(lambda:validate_receipt(tampered,policy,pub))
+        bad_audit=json.loads(canonical(r))
+        bad_audit['communication_audit']['events_per_receiver'][0]+=1
+        rejects(lambda:validate_receipt({'receipt':bad_audit,'signature':signature(bad_audit,key)},policy,pub))
+        bad_indicator=json.loads(canonical(r))
+        bad_indicator['communication_audit']['centralization_review_required']=True
+        rejects(lambda:validate_receipt({'receipt':bad_indicator,'signature':signature(bad_indicator,key)},policy,pub))
         wrong={**policy,'max_fes_per_node':100}
         rejects(lambda:validate_receipt(signed,wrong,pub))
         forged={**r,'fes_per_node':[1]*20}

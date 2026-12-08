@@ -456,6 +456,12 @@ def test(args):
                                  'organizer_peak_rss_kib_since_process_start':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                                  'fes_total':sum(session.fes),'evaluations_per_wall_second':sum(session.fes)/max(wall,1e-12),
                                  **session.profile}
+                        audit=session.profile['communication_audit']
+                        require(audit['events']==sum(session.events) and
+                                audit['events_per_sender']==session.events and
+                                sum(audit['events_per_receiver'])==audit['events'],
+                                'Communication audit counters do not reconcile')
+                        entry['communication_audit']=audit
                         write_json(out/(stem+'.profile.json'),profile)
                     write_json(out/(stem+'.evaluation.json'),entry)
                     rows.append(entry)

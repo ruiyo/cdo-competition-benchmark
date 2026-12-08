@@ -64,6 +64,14 @@ async def protocol():
     assert audit['chain_sha256']!='0'*64
     assert audit['chain_sha256_per_sender'][0]!='0'*64
     assert audit['chain_sha256_per_sender'][1:] == ['0'*64]*3
+    assert audit['events_per_receiver']==[0,2,0,0]
+    assert audit['unique_outbound_peers_per_sender']==[1,0,0,0]
+    assert audit['unique_inbound_senders_per_receiver']==[0,1,0,0]
+    assert audit['max_sender_event_share']==audit['max_receiver_event_share']==1.0
+    assert audit['sender_event_hhi']==audit['receiver_event_hhi']==1.0
+    assert abs(audit['max_sender_peer_coverage']-1/3)<1e-12
+    assert abs(audit['max_receiver_source_coverage']-1/3)<1e-12
+    assert not audit['centralization_review_required']
     pending=asyncio.create_task(call(1,'receive',peer=0,tag=99,block=True))
     await asyncio.sleep(0)
     assert not pending.done()
@@ -77,7 +85,36 @@ async def protocol():
     try: await b.request(0,{'id':3,'op':'finish','x':[0,0]},100)
     except ValueError: pass
     else: raise AssertionError('Budget early stop accepted')
-    print('PROTOCOL_PASS: identity, locality, validation, accounting, asynchronous retirement, soft budget')
+    class StarOracle(FakeOracle):
+        W=np.array([[0,1,1,1],[1,0,0,0],[1,0,0,0],[1,0,0,0]],dtype=float)
+        def neighbor_weights(self,node):
+            return {j:float(self.W[node,j]) for j in range(self.n) if j!=node and self.W[node,j]>0}
+    async def star_session(sender_hub):
+        star=Session(StarOracle(),2026,3,'natural')
+        ids=[0]*star.n
+        async def star_call(i,op,**kw):
+            ids[i]+=1
+            return await star.request(i,{'id':ids[i],'op':op,**kw},128)
+        for i in range(star.n): await star_call(i,'hello')
+        if sender_hub:
+            for j in range(1,star.n): await star_call(0,'send_scalar',peer=j,tag=7,value=0)
+            for j in range(1,star.n): await star_call(j,'receive',peer=0,tag=7,block=False)
+        else:
+            for j in range(1,star.n): await star_call(j,'send_scalar',peer=0,tag=7,value=j)
+            for j in range(1,star.n): await star_call(0,'receive',peer=j,tag=7,block=False)
+        return star.profile['communication_audit']
+    receiver_hub=await star_session(False)
+    assert receiver_hub['events']==3 and receiver_hub['events_per_receiver']==[3,0,0,0]
+    assert receiver_hub['unique_inbound_senders_per_receiver']==[3,0,0,0]
+    assert receiver_hub['max_receiver_source_coverage']==1.0 and receiver_hub['max_receiver_event_share']==1.0
+    assert receiver_hub['centralization_review_required']
+    assert receiver_hub['centralization_review_reasons']==['receiver_hub:0']
+    sender_hub=await star_session(True)
+    assert sender_hub['events_per_sender']==[3,0,0,0]
+    assert sender_hub['unique_outbound_peers_per_sender']==[3,0,0,0]
+    assert sender_hub['centralization_review_required']
+    assert sender_hub['centralization_review_reasons']==['sender_hub:0']
+    print('PROTOCOL_PASS: identity, locality, accounting, hash audit, hub review and budget')
 
 def native_check(dataset,file):
     cache={};error=0;count=0
