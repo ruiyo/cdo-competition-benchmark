@@ -10,7 +10,9 @@ FORBIDDEN_NAMES = (
     'A_20n100D', 'A_40n100D', 'A_81n100D',
     'W_20n', 'W_40n', 'W_81n', 'R_100D', 'xopt_100D',
     'trusted_ingestion.py', 'trusted_runtime.py', 'bridge.py',
-    'key.pem', 'private.pem', 'pilot_policy.json', 'test_plan.json',\n    'hidden_manifest.json', 'private_test_plan.json', 'cdo_private_dataset.py',\n    'secret_seed.txt', 'hidden_data/',
+    'key.pem', 'private.pem', 'pilot_policy.json', 'test_plan.json',
+    'hidden_manifest.json', 'private_test_plan.json', 'cdo_private_dataset.py',
+    'secret_seed.txt', 'hidden_data/',
 )
 
 def inspect_zip(data, label):
