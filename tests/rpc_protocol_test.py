@@ -116,6 +116,78 @@ async def protocol():
     assert sender_hub['centralization_review_reasons']==['sender_hub:0']
     print('PROTOCOL_PASS: identity, locality, accounting, hash audit, hub review and budget')
 
+async def consensus_termination():
+    s=Session(FakeOracle(),2026,100,'consensus_or_budget',100,1e-3,3)
+    ids=[0]*s.n
+    async def call(i,op,**kw):
+        ids[i]+=1
+        return await s.request(i,{'id':ids[i],'op':op,**kw},128)
+    for i in range(s.n):
+        await call(i,'hello')
+        await call(i,'evaluate',points=[[0.0,0.0]])
+    for round_id in (1,2):
+        results=await asyncio.gather(*[
+            call(i,'consensus_check',x=[0.0,0.0],round=round_id)
+            for i in range(s.n)])
+        assert all(x=={'stop':False} for x in results)
+    results=await asyncio.gather(*[
+        call(i,'consensus_check',x=[0.0,0.0],round=3)
+        for i in range(s.n)])
+    assert all(x=={'stop':True} for x in results)
+    assert s.consensus_stop and s.consensus_stop_round==3
+    assert s.consensus_stable_checks==3 and s.consensus_last_error==0.0
+    for i in range(s.n): await call(i,'finish',x=[0.0,0.0])
+    assert s.termination_reason=='consensus'
+
+    t=Session(FakeOracle(),2026,100,'consensus_or_budget',100,1e-3,3)
+    ids=[0]*t.n
+    async def tcall(i,op,**kw):
+        ids[i]+=1
+        return await t.request(i,{'id':ids[i],'op':op,**kw},128)
+    for i in range(t.n):
+        await tcall(i,'hello')
+        await tcall(i,'evaluate',points=[[0.0,0.0]])
+    for round_id in (1,2,3,4,5):
+        xs=[[0.0,0.0] for _ in range(t.n)]
+        if round_id==2: xs[-1]=[1.0,0.0]
+        results=await asyncio.gather(*[
+            tcall(i,'consensus_check',x=xs[i],round=round_id)
+            for i in range(t.n)])
+        if round_id<5: assert not any(x['stop'] for x in results)
+    assert t.consensus_stable_checks==2 and not t.consensus_stop
+    results=await asyncio.gather(*[
+        tcall(i,'consensus_check',x=[0.0,0.0],round=6)
+        for i in range(t.n)])
+    assert all(x['stop'] for x in results)
+
+    b=Session(FakeOracle(),2026,2,'consensus_or_budget',2,1e-3,3)
+    ids=[0]*b.n
+    async def bcall(i,op,**kw):
+        ids[i]+=1
+        return await b.request(i,{'id':ids[i],'op':op,**kw},128)
+    for i in range(b.n):
+        await bcall(i,'hello')
+        await bcall(i,'evaluate',points=[[0.0,0.0],[0.0,0.0]])
+    for i in range(b.n): await bcall(i,'finish',x=[0.0,0.0])
+    assert b.termination_reason=='budget'
+
+    c=Session(FakeOracle(),2026,1,'consensus_or_budget',1,1e-3,3)
+    ids=[0]*c.n
+    async def ccall(i,op,**kw):
+        ids[i]+=1
+        return await c.request(i,{'id':ids[i],'op':op,**kw},128)
+    for i in range(c.n):
+        await ccall(i,'hello')
+        await ccall(i,'evaluate',points=[[0.0,0.0]])
+    pending=[asyncio.create_task(ccall(i,'consensus_check',x=[0.0,0.0],round=1))
+             for i in range(c.n-1)]
+    await asyncio.sleep(0)
+    await ccall(c.n-1,'finish',x=[0.0,0.0])
+    assert all(x=={'stop':False} for x in await asyncio.wait_for(asyncio.gather(*pending),1))
+    for i in range(c.n-1): await ccall(i,'finish',x=[0.0,0.0])
+    assert c.termination_reason=='budget'
+    print('CONSENSUS_TERMINATION_PASS stable_window=true budget_fallback=true barrier_release=true')
+
 def native_check(dataset,file):
     cache={};error=0;count=0
     with file.open() as f:
