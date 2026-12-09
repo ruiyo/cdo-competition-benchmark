@@ -169,3 +169,43 @@ forcing MASOIE rounds. Validate the generic SDK with multiple genuinely
 different algorithms, then attach MASOIE and CCSA-DES as ordinary clients.
 Specify consensus tolerance, cross-case normalization, ranking and formal
 overshoot fairness separately; this draft does not choose those rules.
+
+
+## 7. Isolated Agent SDK: consensus-or-budget termination
+
+The Docker Agent SDK supports an organizer-selected
+consensus_or_budget plan with consensus_tolerance,
+consensus_stable_window, and a finite max_fes_overrun_per_node.
+At each completed optimizer iteration, every Agent reports its own current
+candidate through check_consensus(x, round_id). The trusted evaluator computes
+
+    disagreement = (1/N) sum_i ||x_i - x_bar||_2
+
+over the reports for that round. The reports are private control-plane data:
+an Agent receives only a boolean stop decision, never the center, other
+candidates, or global error. This control-plane check is not counted as
+neighbor communication cost.
+
+Consensus stopping requires the error to be at or below the organizer's
+tolerance for the configured number of consecutive complete rounds. The
+initial proposal is tolerance 1e-3 and a three-round stable window; these
+settings must be calibrated against the formal baselines. All Agents
+participate in the same round barrier. If any Agent reaches its FE limit and
+submits a budget final, incomplete consensus rounds are released as
+non-consensus and the remaining Agents continue to their FE limits. An Agent
+cannot unilaterally stop early in this mode.
+
+On a consensus stop, each Agent must submit exactly the candidate it
+reported in the stopping round. The signed result records the termination
+reason, last measured consensus error, stable-check count and stop round.
+If consensus is not reached, each Agent must reach the FE threshold; the
+existing soft-overrun cap remains enforced by the local oracle. Algorithms
+that do not call the optional check API remain compatible and fall back to
+the FE limit, but cannot obtain early consensus termination.
+
+Python:
+    if agent.check_consensus(candidate, round_id):
+        break
+
+C++:
+    if (agent.check_consensus(candidate, round_id)) break;
