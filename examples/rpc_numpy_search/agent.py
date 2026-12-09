@@ -7,7 +7,9 @@ y=x+1
 tag=0
 while not a.budget_reached:
     f=a.evaluate_batch(np.stack([x,y,x,y,x]))
-    assert len(f)==5 and f[0]==f[2]==f[4] and f[1]==f[3]
+    # Vectorized objective kernels may differ by a few floating-point ulps.
+    assert len(f)==5 and np.isfinite(f).all(), 'invalid local evaluation'
+    assert np.allclose([f[2],f[4],f[3]],[f[0],f[0],f[1]],rtol=1e-12,atol=1e-10), 'inconsistent repeated local evaluation'
     for peer in a.neighbors:
         assert a.send_vectors(peer,np.stack([x,y]),tag=tag)
         assert a.send_scalar(peer,np.int64(a.node_id),tag=tag+1)
