@@ -42,7 +42,7 @@ Docker 隔离依赖 Worker 管理员的 Docker daemon 和主机配置。不能�
 
 当前原始 2025 Benchmark 的 GitHub 仓库本身是公开的；本仓库的公开开发数据也不能被视为秘密。当前 CDO_Trusted_* 竞赛包把原始数据随 ingestion/scoring 程序打包，并让普通 Process 子进程在共享容器中运行，因此只能用于组织者可信算法验证，不得用于隐藏数据或陌生参赛者。旧的 hosted-trusted-optimization 工作流曾将这类完整竞赛包上传为 Actions artifact，现已停用，避免继续发布包含配置和矩阵的数据包；此前已生成的 artifact 需等待过期或由仓库管理员在 GitHub Actions 页面手动删除。
 
-正式竞赛采用公开开发集、隐藏实例集和隐藏函数族三层数据体系：公开开发集保留原始 F1–F28 数据、SDK、示例及本地验证工具；隐藏实例集使用独立生成的参数、拓扑、旋转和平移矩阵及随机种子；隐藏函数族使用公开集没有出现过的函数结构和组合方式。私有正式集由组织者在受信环境中生成或导入。Provider 与测试要求见 [隐藏函数集规范](HIDDEN_FUNCTION_SUITE.md)。私有数据只部署在 Bridge 所在的受信评测主机；不得进入公开仓库、公开 Actions artifacts、Starting Kit、参与者镜像、participant filesystem 或可下载日志。
+正式竞赛采用公开开发集、隐藏实例集和隐藏函数族三层数据体系：公开开发集保留原始 F1–F28 数据、SDK、示例及本地验证工具；隐藏实例集使用独立生成的参数、拓扑、旋转和平移矩阵及随机种子；隐藏函数族使用公开集没有出现过的函数结构和组合方式。私有正式集由组织者在受信环境中生成或导入。Provider 与测试要求见 [隐藏函数集规范](HIDDEN_FUNCTION_SUITE.md)。受信主机可使用 `tools/validate_private_dataset.py` 对私有 Provider、12 个案例、局部 Oracle、图结构和独立评分器执行部署前检查。私有数据只部署在 Bridge 所在的受信评测主机；不得进入公开仓库、公开 Actions artifacts、Starting Kit、参与者镜像、participant filesystem 或可下载日志。
 
 公开规则可以说明问题类型、维度、节点规模和生成分布，但不公开隐藏实例的具体参数。评分器只向 Codabench 返回最小必要的指标和签名回执。
 

@@ -107,9 +107,22 @@ competition rounds, with a new signed policy version.
 
 ## 6. Current scope
 
-The repository contains a private-provider loader, hidden Bridge mode, hidden
-policy support, a hidden competition-bundle builder and a synthetic provider
-contract test. The synthetic fixture is only an integration test and is not a
-competition function. The real hidden objective provider, node map and test
-plan must be created and installed privately by the organizer. The public CI
-must never contain the real hidden functions or their secret data.
+The public repository contains the private-provider loader, hidden
+Bridge mode, hidden policy support, hidden bundle builder, and
+`tools/validate_private_dataset.py`. CI tests these interfaces with a synthetic
+provider only. A separate organizer-only package has now been generated for
+the first private round: 4 objective families, 3 instances per family, 12
+opaque cases, 100 dimensions, 20/40/81 nodes, 2 seeds per case and 24 paired
+runs. Its objective implementation, master seed, plan and case map are not
+committed to this public repository. The initial 2,000-FE/node budget is a
+smoke/pilot setting, not the final official budget.
+
+
+## 7. Organizer-side validation
+
+Install the private package on the trusted Bridge host, then run
+`python3 tools/validate_private_dataset.py --provider-dir ... --data-dir ...`
+with `--require-first-suite` for the initial 12-case round. The validator
+checks private path permissions, provider/catalog opacity, node metadata,
+reciprocal connected graphs, local objective determinism, finite values and
+independent scoring. Its report is owner-only and omits case IDs and seeds.

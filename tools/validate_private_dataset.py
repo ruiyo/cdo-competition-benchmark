@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Validate an organizer-only hidden DatasetProvider without revealing its cases.
+
+Run only on the trusted Bridge host. The output is a compact owner-only
+summary and intentionally omits case IDs, seeds, objective parameters and
+reference values.
+"""
+from __future__ import annotations
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import numpy as np
+
+ROOT=Path(__file__).resolve().parents[1]
+TOOLS=ROOT/'tools'
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0,str(TOOLS))
+from standard_dataset import load_private_dataset,validate_local_oracle
+from competition import load_plan
+
+
+def require(ok,message):
+    if not ok:
+        raise ValueError(message)
+
+
+def write_private_json(path,obj):
+    path=Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    data=(json.dumps(obj,sort_keys=True,indent=2,allow_nan=False)+'\n').encode('utf-8')
+    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
+    try:
+        os.write(fd,data)
+    finally:
+        os.close(fd)
+    os.chmod(path,0o600)
+
+
+def validate(provider_dir:Path,data_dir:Path,strict_first_suite=False):
+    dataset=load_private_dataset(provider_dir,data_dir)
+    catalog=dataset.public_catalog()
+    require(set(catalog)=={'schema','dataset','track'} and
+            catalog['schema']=='cdo.dataset.v1' and
+            catalog['dataset']==dataset.identity and
+            catalog['track']=='hidden-private',
+            'Private provider public catalog is not opaque')
+    forbidden={'cases','functions','seeds','parameters','matrices','optima','instances'}
+    require(not (forbidden & set(catalog)),'Private provider catalog exposes test metadata')
+
+    plan=load_plan(Path(data_dir)/'test_plan.json',dataset)
+    nodes=json.loads((Path(data_dir)/'nodes.json').read_text(encoding='utf-8'))
+    require(set(nodes)==set(plan['cases']),'Private node map and plan differ')
+    require(len(plan['cases'])==len(set(plan['cases'])),'Duplicate private cases')
+    family_counts={}
+    node_counts={}
+    signatures=[]
+    for index,case in enumerate(plan['cases']):
+        info=dataset.case_info(case)
+        require(info.get('id')==case,'Private case identity mismatch')
+        require(type(info.get('nodes')) is int and type(info.get('dimension')) is int,
+                'Invalid private case dimensions')
+        require(nodes[case]==info['nodes'],'Private node count mismatch')
+        oracle=validate_local_oracle(dataset.create_local_oracle(case),info)
+        n,d=oracle.n,oracle.d
+        family=info.get('family','unspecified')
+        family_counts[family]=family_counts.get(family,0)+1
+        node_counts[n]=node_counts.get(n,0)+1
+        rng=np.random.default_rng(20261209+index)
+        points=rng.uniform(oracle.bounds[0],oracle.bounds[1],size=(4,d))
+        selected=sorted(set((0,n//2,n-1)))
+        for node in selected:
+            values=oracle.evaluate(node,points)
+            again=oracle.evaluate(node,points)
+            require(len(values)==len(points) and
+                    all(type(v) in (int,float) and np.isfinite(v) for v in values),
+                    'Invalid local objective values')
+            require(values==again,'Hidden local oracle is not deterministic')
+        final=rng.uniform(oracle.bounds[0],oracle.bounds[1],size=(n,d))
+        score=dataset.score_solutions(case,final)
+        score_again=dataset.score_solutions(case,final)
+        require(isinstance(score,dict) and set(score)=={'fitness','global_mean_local','disagreement'},
+                'Invalid independent hidden scorer fields')
+        require(all(type(v) in (int,float) and np.isfinite(v) for v in score.values()) and
+                score['disagreement']>=0,'Invalid independent hidden scores')
+        require(score==score_again,'Hidden scorer is not deterministic')
+        signatures.append((round(float(score['fitness']),10),round(float(score['disagreement']),10)))
+
+    require(len(signatures)==len(plan['cases']),'Not all hidden cases were checked')
+    if strict_first_suite:
+        require(len(plan['cases'])==12 and len(plan['seeds'])==2,
+                'First hidden suite must contain 12 cases and two paired seeds')
+        require(sorted(family_counts.values())==[3,3,3,3],
+                'First hidden suite must contain three cases per family')
+        require(node_counts=={20:4,40:4,81:4},
+                'First hidden suite node-count balance mismatch')
+        require(all(dataset.case_info(case)['dimension']==100 for case in plan['cases']),
+                'First hidden suite must use 100 dimensions')
+        require(plan['max_fes_per_node']==2000 and plan['timeout_seconds']==240,
+                'First hidden smoke budget/timeout mismatch')
+
+    return {
+        'schema':'cdo.private-dataset-validation.v1',
+        'status':'pass',
+        'dataset':dataset.identity,
+        'case_count':len(plan['cases']),
+        'seeds_per_case':len(plan['seeds']),
+        'paired_runs':len(plan['cases'])*len(plan['seeds']),
+        'dimension_min':min(dataset.case_info(c)['dimension'] for c in plan['cases']),
+        'dimension_max':max(dataset.case_info(c)['dimension'] for c in plan['cases']),
+        'node_count_histogram':{str(k):node_counts[k] for k in sorted(node_counts)},
+        'family_case_counts':family_counts,
+        'local_oracle_finite_and_deterministic':True,
+        'graph_reciprocal_connected_and_bounded':True,
+        'independent_scorer_finite_and_deterministic':True,
+        'public_catalog_opaque':True,
+        'case_ids_and_seeds_omitted':True,
+        'objective_parameters_and_reference_values_omitted':True,
+    }
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--provider-dir',type=Path,required=True)
+    p.add_argument('--data-dir',type=Path,required=True)
+    p.add_argument('--output',type=Path)
+    p.add_argument('--require-first-suite',action='store_true')
+    a=p.parse_args()
+    report=validate(a.provider_dir,a.data_dir,a.require_first_suite)
+    output=a.output or (a.data_dir/'validation.json')
+    output=Path(output).resolve()
+    require(ROOT not in output.parents and output!=ROOT,
+            'Validation report must remain outside the public repository')
+    write_private_json(output,report)
+    print('PRIVATE_DATASET_VALIDATION_PASS cases={} seeds_per_case={} paired_runs={}'.format(
+        report['case_count'],report['seeds_per_case'],report['paired_runs']),flush=True)
+
+
+if __name__=='__main__':
+    main()

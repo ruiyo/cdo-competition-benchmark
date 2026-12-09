@@ -93,10 +93,10 @@ def build(output,public_key,image,start,queue=None,profile='single',policy_outpu
     multi='receipt_schema' in policy
     overview=(HERE/'pages/overview.md').read_text()
     if hidden:
-        overview=('# Private hidden-function generalization evaluation\\n\\n'
+        overview=('# Private hidden-function generalization evaluation\n\n'
                   'This competition evaluates algorithms on organizer-controlled hidden function families and private instances. '
                   'Exact objective identities, case IDs, seeds, parameters and reference values are not disclosed. '
-                  'All hidden runs must complete. The public F1-F28 development set is not the competition test set.\\n')
+                  'All hidden runs must complete. The public F1-F28 development set is not the competition test set.\n')
     elif multi:
         overview=overview.replace('This pilot uses F1, 20 nodes, 100 dimensions, seed 2026, and a soft 38-FE threshold per node. Its hidden diagnostics display fitness, disagreement, mean communication cost and total FEs.',
             'This multi-run pilot uses F1, F9, F17 and F25, 20/40/81 nodes, 100 dimensions, seeds 2026 and 2027, and a soft 38-FE threshold per node. Each case displays the mean fitness, disagreement and communication cost over its two seeds, and the sum of total FEs. All eight runs must pass. No cross-case fitness aggregation is used.')

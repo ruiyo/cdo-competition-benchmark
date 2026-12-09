@@ -9,6 +9,7 @@ on:
       - 'tools/rpc_competition.py'
       - 'tools/source_compliance.py'
       - 'tools/standard_dataset.py'
+      - 'tools/validate_private_dataset.py'
       - 'tests/test_source_compliance.py'
       - 'tests/test_hidden_dataset_provider.py'
       - 'tools/agent_protocol.py'

@@ -22,6 +22,7 @@ sys.path.insert(0,str(ROOT/'tools'))
 sys.path.insert(0,str(ROOT/'codabench'))
 import bridge
 from standard_dataset import load_private_dataset,validate_provider
+from validate_private_dataset import validate as validate_private_dataset
 import rpc_competition
 from multi_policy import make_policy,validate_policy,score_columns,aggregate,validate_evaluation
 from build_bundle import build as build_public_bundle
@@ -127,6 +128,10 @@ def main():
         nodes_path=data_dir/'nodes.json'
         nodes_path.write_text(json.dumps({'HIDDEN_FUNCTION_01':4}),encoding='utf-8')
         nodes_path.chmod(0o600)
+        private_validation=validate_private_dataset(provider_dir,data_dir)
+        assert private_validation['status']=='pass'
+        assert private_validation['case_count']==1 and private_validation['paired_runs']==1
+        assert private_validation['public_catalog_opaque'] is True
         bundle_plan={**plan,'seeds':[987654321]}
         bundle_plan_path=data_dir/'bundle_plan.json'
         bundle_plan_path.write_text(json.dumps(bundle_plan),encoding='utf-8')
