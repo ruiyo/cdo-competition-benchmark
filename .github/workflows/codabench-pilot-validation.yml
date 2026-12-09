@@ -6,6 +6,10 @@ on:
     paths:
       - 'codabench/**'
       - 'docker/codabench-adapter.Dockerfile'
+      - 'docker/agent-python.Dockerfile'
+      - 'docker/agent-cpp.Dockerfile'
+      - 'tests/test_dual_bundle.py'
+      - 'test_plans/codabench_validation_full.json'
       - 'tools/rpc_competition.py'
       - 'tools/source_compliance.py'
       - 'tools/standard_dataset.py'
@@ -61,6 +65,7 @@ jobs:
           python3 -m compileall -q codabench tests tools sdk/python
           python3 tests/codabench_contract_test.py
           python3 tests/codabench_multi_test.py
+          python3 tests/test_dual_bundle.py
           python3 tests/test_source_compliance.py
           python3 tests/test_hidden_dataset_provider.py
           python3 tests/test_hidden_e2e.py
