@@ -1,0 +1,115 @@
+# DCBO hidden function suite contract
+
+Status: engineering design and provider-contract test. This document contains no
+hidden objective formulas, function identifiers, seeds, optima, matrices or
+instance parameters.
+
+## 1. Dataset tracks
+
+- Public development track: the pinned F1-F28 dataset remains unchanged. It is
+  for algorithm development, reproducibility and interface debugging.
+- Private instance-OOD track: new instances from public function families, with
+  independently generated shifts, rotations, local parameters and topologies.
+- Private family-OOD track: function structures and compositions absent from
+  the public F1-F28 family set. This is the primary generalization test for a
+  formal competition.
+
+New hidden tests must not be created by merely renaming F1-F28 or changing
+their seeds. The hidden provider owns the objective implementation and the
+private test plan.
+
+## 2. First hidden-suite proposal
+
+The first release should contain four broad families, three independently
+generated instances per family, and two evaluation seeds per instance. This
+gives 12 hidden cases and 24 paired runs per submission.
+
+The four family categories are: nonseparable multimodal landscapes; hybrid
+and composition landscapes; ill-conditioned, deceptive or plateau landscapes;
+and heterogeneous node-local objectives with conflicting local optima.
+
+Use a balanced mix of 20, 40 and 81 nodes. Start with 100 dimensions and include
+a separate higher-dimensional slice only after the resource preflight. Hidden
+instance generation must independently control rotations, shifts, local
+parameters, graph topology and heterogeneity. A dynamic-drift suite should be
+a separate track, not mixed into the first static hidden-function release.
+
+These categories are public at a high level; exact formula identities,
+compositions, generator code, case IDs, seeds, parameters and reference values
+remain private.
+
+## 3. Provider boundary
+
+The public code defines only the DatasetProvider interface. The actual private
+provider module, private plan and function data are installed on the
+administrator-controlled Bridge host, outside this repository.
+
+The hidden provider must implement:
+
+- identity: a private dataset ID and version;
+- case_info(case): organizer-only dimensions, bounds and node count;
+- public_catalog(): only the dataset identity and the generic hidden-private
+  track marker; no cases, function names, seeds, parameters, matrices or optima;
+- create_local_oracle(case): the evaluator-side local oracle for each Agent;
+- score_solutions(case, final_vectors): an independent scorer that recomputes
+  final metrics rather than trusting participant-reported values.
+
+The evaluator validates node metadata, dimensions, bounds, reciprocal connected
+topology and row-stochastic neighbor weights before launching agents. These
+checks do not consume the participant's FE budget.
+
+## 4. Secret placement and output policy
+
+Keep the provider module, hidden plan, generator seeds, function parameters,
+rotation/shift matrices, optimum/reference values and detailed per-case reports
+outside the public repository, public GitHub Actions artifacts, Starting Kit,
+participant container, scoring container and downloadable logs.
+
+The Bridge is the only component allowed to load the private provider and plan.
+Agent containers receive only their own local oracle interface and their own
+neighbor communication endpoint. The scoring program receives only the signed
+minimal receipt and public verification key.
+
+For the hidden track, leaderboard columns use opaque case ordinals rather than
+function names. Participant-visible reports must not contain hidden case IDs,
+seeds, formulas, generator parameters or per-case audit details. Detailed
+organizer reports remain on the private evaluation host.
+
+A hidden dataset version is frozen for a competition round. Do not rotate
+instances between submissions in the same round, because that would make
+scores incomparable. Rotate or refresh the private test version between
+competition rounds, with a new signed policy version.
+
+## 5. Required tests before enabling the hidden track
+
+1. Provider isolation: the provider and data directories are outside the public
+   repository, permission-restricted, and unavailable inside Agent containers.
+2. Provider contract: every case has valid dimensions/bounds, connected
+   reciprocal topology, stochastic neighbor weights, finite local values and
+   an independent scorer.
+3. Determinism: the same hidden dataset version and seed reproduce the same
+   local objective values and reference scores.
+4. Locality: Agent i cannot query Agent j's local objective, state, files or
+   oracle; only direct neighbors are reachable.
+5. Family OOD: hidden family identifiers and implementation do not overlap the
+   public F1-F28 family set or public objective source.
+6. Privacy: recursively inspect outer competition ZIP, Starting Kit, nested
+   archives, CI artifacts, logs and output files for hidden provider code,
+   private plans, case IDs, seeds, matrices, optima and secret sentinels.
+7. Execution: run Python and C++ examples and trusted baselines through the
+   injected provider at a small smoke budget, then verify FE, communication
+   accounting, final-vector scoring and signed receipts.
+8. Leakage: participant-visible scores and audit outputs must not expose raw
+   hidden case IDs, seeds, objective names or per-case reference values.
+9. Generalization: report public-to-hidden performance gaps and per-family
+   success/consensus rates privately; do not use raw fitness averages across
+   differently scaled functions as a leaderboard score.
+
+## 6. Current scope
+
+The repository contains a private-provider loader, hidden Bridge mode, hidden
+policy support, a hidden competition-bundle builder and a synthetic provider
+contract test. The synthetic fixture is only an integration test and is not a
+competition function. The real hidden objective provider, node map and test
+plan must be created and installed privately by the organizer. The public CI
+must never contain the real hidden functions or their secret data.

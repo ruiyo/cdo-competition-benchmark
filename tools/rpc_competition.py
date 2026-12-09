@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 from common import ROOT, DEFAULT_WORK, write_json
 from competition import load_plan, evaluate, read_json
-from standard_dataset import Legacy2025Dataset
+from standard_dataset import Legacy2025Dataset,validate_local_oracle
 from agent_protocol import API, MAX_FRAME, Session, require
 from source_compliance import scan_submission
 sys.path.insert(0,str(ROOT/'sdk/python'))
@@ -405,10 +405,12 @@ def make_record(dataset,case,seed,plan,session,seconds,solutions):
             'cost_per_node':costs,'communication_cost_total':sum(costs),'communication_cost_mean':sum(costs)/n,
             'control_messages_per_node':[0]*n,'control_messages_total':0}
 
-def test(args):
+def test(args,dataset=None):
     require(args.channel=='stdio' or args.backend=='docker','Unix channel is available only for isolated Docker agents')
     root,submission=load_submission(args.submission)
-    dataset=Legacy2025Dataset(args.work.resolve()/'patched/Benchmarks')
+    # The public development default is unchanged. The trusted Bridge may inject
+    # an organizer-only DatasetProvider loaded outside the public repository.
+    dataset=dataset or Legacy2025Dataset(args.work.resolve()/'patched/Benchmarks')
     plan=load_plan(args.plan,dataset)
     out=args.output.resolve()
     require(not out.exists() or (out.is_dir() and not any(out.iterdir())),'Use a new empty report directory')
@@ -440,7 +442,8 @@ def test(args):
                     session=None
                     start=time.monotonic();cpu_start=time.process_time()
                     try:
-                        session=Session(dataset.create_local_oracle(case),seed,plan['max_fes_per_node'],plan['termination'])
+                        oracle=validate_local_oracle(dataset.create_local_oracle(case),dataset.case_info(case))
+                        session=Session(oracle,seed,plan['max_fes_per_node'],plan['termination'])
                         asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds'],args.transport,args.channel))
                         record=make_record(dataset,case,seed,plan,session,time.monotonic()-start,out/(stem+'.csv'))
                         write_json(out/(stem+'.native.json'),record)

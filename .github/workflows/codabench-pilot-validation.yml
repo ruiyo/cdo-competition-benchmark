@@ -8,7 +8,9 @@ on:
       - 'docker/codabench-adapter.Dockerfile'
       - 'tools/rpc_competition.py'
       - 'tools/source_compliance.py'
+      - 'tools/standard_dataset.py'
       - 'tests/test_source_compliance.py'
+      - 'tests/test_hidden_dataset_provider.py'
       - 'tools/agent_protocol.py'
       - 'tools/standard_*.py'
       - 'sdk/**'
@@ -50,6 +52,7 @@ jobs:
           python3 tests/codabench_contract_test.py
           python3 tests/codabench_multi_test.py
           python3 tests/test_source_compliance.py
+          python3 tests/test_hidden_dataset_provider.py
           python3 tools/prepare.py
           python3 tools/audit.py
           python3 tools/prepare_baselines.py
@@ -75,7 +78,7 @@ jobs:
           openssl genpkey -algorithm Ed25519 -out "$private/key.pem"
           chmod 600 "$private/key.pem"
           openssl pkey -in "$private/key.pem" -pubout -out "$private/public.pem"
-          python3 codabench/build_bundle.py --output "$out/bundle" --public-key "$private/public.pem" --profile "$PROFILE"
+          python3 codabench/build_bundle.py --output "$out/bundle" --public-key "$private/public.pem" --profile "$PROFILE" --policy-output "$private/policy.json"
           python3 tests/codabench_privacy_test.py --bundle-dir "$out/bundle"
           if [ "$PROFILE" = multi ]; then
             plan=test_plans/codabench_multi_pilot.json
@@ -203,6 +206,7 @@ jobs:
             echo 'Missing Worker bridge unexpectedly accepted'; exit 1
           fi
           test ! -e "$out/no_bridge/prediction/evaluation.json"
+          export CDO_TEST_POLICY="$private/policy.json"
           python3 - <<'PY'
           import json
           from pathlib import Path
@@ -212,7 +216,7 @@ jobs:
           from math import fsum
           py=read('numpy/score/scores.json');cpp=read('cpp/score/scores.json')
           assert py==cpp,(py,cpp)
-          policy=read('bundle/policy.json')
+          policy=json.loads(Path(os.environ['CDO_TEST_POLICY']).read_text())
           multi=os.environ['PROFILE']=='multi'
           n=policy['nodes_by_case'] if multi else {'F1':20}
           pairs=[(case,seed) for case in policy['cases'] for seed in policy['seeds']]

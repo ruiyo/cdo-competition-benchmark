@@ -237,6 +237,11 @@ class Session:
             start=time.perf_counter()
             values=self.oracle.evaluate(i,points)
             self.profile['oracle_compute_seconds']+=time.perf_counter()-start
+            require(isinstance(values,(list,tuple)) and len(values)==len(points),
+                    'Local oracle returned an invalid value count')
+            require(all(type(v) in (int,float) and math.isfinite(v) for v in values),
+                    'Local oracle returned a non-finite or non-numeric value')
+            values=[float(v) for v in values]
             self.fes[i]+=len(values)
             return {'values':values,**self.status(i)}
         if op in ('send_vectors','send_scalar'):

@@ -62,7 +62,7 @@ def logo():
         return struct.pack('!I',len(data))+tag+data+struct.pack('!I',zlib.crc32(tag+data)&0xffffffff)
     return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',size,size,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
 
-def build(output,public_key,image,start,queue=None,profile='single'):
+def build(output,public_key,image,start,queue=None,profile='single',policy_output=None,plan_path=None,nodes_json=None):
     output.mkdir(parents=True,exist_ok=True)
     # Normalize public key with OpenSSL, never copy private-key bytes into a bundle.
     pub=subprocess.run(['openssl','pkey','-pubin','-in',str(public_key),'-pubout'],
@@ -71,16 +71,37 @@ def build(output,public_key,image,start,queue=None,profile='single'):
     description=subprocess.run(['openssl','pkey','-pubin','-in',str(public_key),'-text','-noout'],
                                capture_output=True,check=True,timeout=10).stdout
     require(b'ED25519' in description.upper(),'Ed25519 key required')
-    require(profile in ('single','multi'),'Unknown pilot profile')
-    plan_name='codabench_multi_pilot.json' if profile=='multi' else 'codabench_pilot.json'
-    plan=json.loads((ROOT/'test_plans'/plan_name).read_text())
-    policy=make_policy(plan)
-    multi=profile=='multi'
+    require(profile in ('single','multi','hidden'),'Unknown competition profile')
+    if profile=='hidden':
+        require(plan_path is not None and nodes_json is not None,
+                'Hidden profile requires an organizer-private plan and node-count map')
+        plan_path=Path(plan_path);nodes_json=Path(nodes_json)
+        for path,label in ((plan_path,'Hidden plan'),(nodes_json,'Hidden node map')):
+            require(not path.is_symlink() and path.is_file(),'Missing or unsafe '+label)
+            resolved=path.resolve(strict=True)
+            require(ROOT not in resolved.parents and resolved!=ROOT and
+                    stat.S_IMODE(resolved.stat().st_mode)&0o077==0,
+                    label+' must be outside the repository and private')
+        plan=json.loads(plan_path.read_text())
+        actual_nodes=json.loads(nodes_json.read_text())
+        policy=make_policy(plan,actual_nodes)
+    else:
+        plan_name='codabench_multi_pilot.json' if profile=='multi' else 'codabench_pilot.json'
+        plan=json.loads((ROOT/'test_plans'/plan_name).read_text())
+        policy=make_policy(plan)
+    hidden=profile=='hidden'
+    multi='receipt_schema' in policy
     overview=(HERE/'pages/overview.md').read_text()
-    if multi:
+    if hidden:
+        overview=('# Private hidden-function generalization evaluation\\n\\n'
+                  'This competition evaluates algorithms on organizer-controlled hidden function families and private instances. '
+                  'Exact objective identities, case IDs, seeds, parameters and reference values are not disclosed. '
+                  'All hidden runs must complete. The public F1-F28 development set is not the competition test set.\\n')
+    elif multi:
         overview=overview.replace('This pilot uses F1, 20 nodes, 100 dimensions, seed 2026, and a soft 38-FE threshold per node. Its hidden diagnostics display fitness, disagreement, mean communication cost and total FEs.',
             'This multi-run pilot uses F1, F9, F17 and F25, 20/40/81 nodes, 100 dimensions, seeds 2026 and 2027, and a soft 38-FE threshold per node. Each case displays the mean fitness, disagreement and communication cost over its two seeds, and the sum of total FEs. All eight runs must pass. No cross-case fitness aggregation is used.')
-    name='Multi-case isolated SDK check' if multi else 'F1 isolated SDK interface check'
+    name=('Hidden-function family-OOD evaluation' if hidden else
+          'Multi-case isolated SDK check' if multi else 'F1 isolated SDK interface check')
     common={'contract.py':(HERE/'contract.py').read_bytes(),'multi_policy.py':(HERE/'multi_policy.py').read_bytes(),'policy.json':canonical(policy)+b'\n','public.pem':pub}
     ingestion=zip_bytes({**common,'ingestion.py':(HERE/'ingestion.py').read_bytes(),
                        'metadata.yaml':b'command: python3 /app/program/ingestion.py\n'})
@@ -100,7 +121,6 @@ def build(output,public_key,image,start,queue=None,profile='single'):
          'build_bundle.py':(HERE/'build_bundle.py').read_bytes(),
          'contract.py':(HERE/'contract.py').read_bytes(),
          'multi_policy.py':(HERE/'multi_policy.py').read_bytes(),
-         'pilot_policy.json':canonical(policy)+b'\n',
          'sdk/python/cdo_agent.py':(ROOT/'sdk/python/cdo_agent.py').read_bytes(),
          'sdk/python/cdo_wire.py':(ROOT/'sdk/python/cdo_wire.py').read_bytes(),
          'sdk/cpp/cdo_agent.hpp':(ROOT/'sdk/cpp/cdo_agent.hpp').read_bytes(),
@@ -109,13 +129,13 @@ def build(output,public_key,image,start,queue=None,profile='single'):
         kit[name]=(ROOT/'docs'/name).read_bytes()
     conf={'version':2,'title':'Distributed Consensus Black-Box Optimization — PRIVATE ENGINEERING PILOT',
           'image':'logo.png','terms':'pages/terms.md',
-          'description':('Private multi-case' if multi else 'Private F1')+' engineering pilot. Not a formal competition or scientific ranking.',
+          'description':('Private hidden-function evaluation' if hidden else 'Private multi-case' if multi else 'Private F1')+' engineering pilot. Not a public function catalog or scientific ranking.',
           'docker_image':image,'registration_auto_approve':False,'make_programs_available':False,
           'make_input_data_available':False,'auto_run_submissions':False,
           'can_participants_make_submissions_public':False,'enable_detailed_results':False,
           'pages':[{'title':'Overview','file':'pages/overview.md'},{'title':'Participation','file':'pages/participate.md'}],
           'phases':[{'index':0,'name':'Private engineering pilot','start':start,'tasks':[0],
-                     'execution_time_limit':1200 if multi else 900,'max_submissions':10,'max_submissions_per_day':3,
+                     'execution_time_limit':7200 if hidden else 1200 if multi else 900,'max_submissions':10,'max_submissions_per_day':3,
                      'hide_output':True,'hide_prediction_output':True,'hide_score_output':True,
                      'accepts_only_result_submissions':False,'starting_kit':'starting_kit'}],
           'tasks':[{'index':0,'name':name,'ingestion_program':'ingestion.zip',
@@ -130,9 +150,13 @@ def build(output,public_key,image,start,queue=None,profile='single'):
     bundle.update({p.relative_to(HERE).as_posix():p.read_bytes() for p in (HERE/'pages').glob('*.md')})
     bundle['pages/overview.md']=overview.encode('utf-8')
     bundle.update({'starting_kit/'+k:v for k,v in kit.items()})
-    path=output/('CDO_Codabench_Multi_Pilot_v071.zip' if multi else 'CDO_Codabench_Private_Pilot_v07.zip')
+    path=output/('CDO_Codabench_Hidden_Function_Pilot.zip' if hidden else 'CDO_Codabench_Multi_Pilot_v071.zip' if multi else 'CDO_Codabench_Private_Pilot_v07.zip')
     path.write_bytes(zip_bytes(bundle))
-    (output/'policy.json').write_bytes(canonical(policy)+b'\n')
+    if policy_output is not None:
+        policy_path=Path(policy_output)
+        policy_path.parent.mkdir(parents=True,exist_ok=True)
+        policy_path.write_bytes(canonical(policy)+b'\n')
+        policy_path.chmod(0o600)
     print(path,flush=True)
     return path
 
@@ -143,7 +167,10 @@ def main():
     p.add_argument('--image',default='cdo-codabench-adapter:0.7')
     p.add_argument('--start',default='2026-12-03 00:00:00')
     p.add_argument('--queue',help='Admin-approved queue vhost, not a name')
-    p.add_argument('--profile',choices=('single','multi'),default='single')
+    p.add_argument('--profile',choices=('single','multi','hidden'),default='single')
+    p.add_argument('--policy-output',type=Path,help='Optional organizer-only policy path; never place this in a public artifact')
+    p.add_argument('--plan',type=Path,help='Organizer-private hidden plan; required for hidden profile')
+    p.add_argument('--nodes-json',type=Path,help='Organizer-private case-to-node-count map; required for hidden profile')
     a=p.parse_args()
-    build(a.output,a.public_key,a.image,a.start,a.queue,a.profile)
+    build(a.output,a.public_key,a.image,a.start,a.queue,a.profile,a.policy_output,a.plan,a.nodes_json)
 if __name__=='__main__': main()

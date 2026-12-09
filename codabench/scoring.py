@@ -21,14 +21,22 @@ def main():
     m=validate_evaluation(envelope,policy,a.program/'public.pem')
     receipt=envelope['receipt']
     runs=receipt['runs'] if 'runs' in receipt else [receipt]
+    hidden=receipt['dataset']['id'].startswith('cdo-hidden-')
+    if hidden:
+        audit_runs=[{'run_index':i+1,'audit':r['communication_audit']} for i,r in enumerate(runs)]
+        hub_flags=[{'run_index':i+1,
+                    'review_required':r['communication_audit']['centralization_review_required'],
+                    'reasons':r['communication_audit']['centralization_review_reasons']} for i,r in enumerate(runs)]
+    else:
+        audit_runs=[{'case':r['case'],'seed':r['seed'],'audit':r['communication_audit']} for r in runs]
+        hub_flags=[{'case':r['case'],'seed':r['seed'],
+                    'review_required':r['communication_audit']['centralization_review_required'],
+                    'reasons':r['communication_audit']['centralization_review_reasons']} for r in runs]
     report={'schema':'cdo.communication-audit-report.v1',
             'algorithm_id':receipt['algorithm_id'],'dataset':receipt['dataset'],
-            'runs':[{'case':r['case'],'seed':r['seed'],'audit':r['communication_audit']} for r in runs],
+            'runs':audit_runs,
             'interpretation':'Centralization indicators are heuristic review signals, not proof of centralized decision-making or automatic grounds for rejection. The audit covers only messages accepted by the evaluator broker.'}
     source_review=receipt['source_review']
-    hub_flags=[{'case':r['case'],'seed':r['seed'],
-                'review_required':r['communication_audit']['centralization_review_required'],
-                'reasons':r['communication_audit']['centralization_review_reasons']} for r in runs]
     compliance={'schema':'cdo.compliance-review-report.v1',
                 'algorithm_id':receipt['algorithm_id'],'dataset':receipt['dataset'],
                 'source_review':source_review,'communication_hub_review':hub_flags,

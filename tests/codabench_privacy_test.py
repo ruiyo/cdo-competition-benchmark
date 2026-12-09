@@ -10,7 +10,7 @@ FORBIDDEN_NAMES = (
     'A_20n100D', 'A_40n100D', 'A_81n100D',
     'W_20n', 'W_40n', 'W_81n', 'R_100D', 'xopt_100D',
     'trusted_ingestion.py', 'trusted_runtime.py', 'bridge.py',
-    'key.pem', 'private.pem',
+    'key.pem', 'private.pem', 'pilot_policy.json', 'test_plan.json',\n    'hidden_manifest.json', 'private_test_plan.json', 'cdo_private_dataset.py',\n    'secret_seed.txt', 'hidden_data/',
 )
 
 def inspect_zip(data, label):
@@ -26,7 +26,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--bundle-dir',type=Path,required=True)
     a=p.parse_args()
-    bundles=list(a.bundle_dir.glob('CDO_Codabench_*_Pilot_*.zip'))+list(a.bundle_dir.glob('CDO_Codabench_Private_Pilot_*.zip'))
+    bundles=list(a.bundle_dir.glob('CDO_Codabench_*_Pilot_*.zip'))+list(a.bundle_dir.glob('CDO_Codabench_Private_Pilot_*.zip'))+list(a.bundle_dir.glob('CDO_Codabench_Hidden_Function_Pilot.zip'))
     assert bundles, 'No Codabench pilot bundle found'
     for bundle in bundles:
         outer=inspect_zip(bundle.read_bytes(),bundle.name)
@@ -36,5 +36,6 @@ def main():
             assert 'policy.json' in names and 'public.pem' in names
             assert not any(x.startswith('Benchmarks/') for x in names)
         assert not any(x.startswith('starting_kit/Benchmarks/') for x in outer)
+        assert not any(x.startswith('starting_kit/') and Path(x).name.lower() in ('pilot_policy.json','test_plan.json','plan.json','hidden_manifest.json') for x in outer)
         print('PRIVATE_DATA_BUNDLE_AUDIT_PASS',bundle.name)
 if __name__=='__main__':main()

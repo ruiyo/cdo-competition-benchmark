@@ -53,8 +53,8 @@ def main():
         rejects(lambda:safe_extract(archive(valid+[(link,b'../../secret')]),p/'badlink'))
         safe_extract(archive(valid),p/'good')
         assert (p/'good/agent.py').read_bytes()==b'print(1)'
-        bundle=build(p/'bundle',pub,'cdo-codabench-adapter:0.7','2026-12-03 00:00:00')
-        policy=read_json(p/'bundle/policy.json')
+        bundle=build(p/'bundle',pub,'cdo-codabench-adapter:0.7','2026-12-03 00:00:00',policy_output=p/'private/policy.json')
+        policy=read_json(p/'private/policy.json')
         r={'schema':SCHEMA,'status':'pass','policy_sha256':digest(canonical(policy)),
            'submission_sha256':'1'*64,'algorithm_id':'test','language':'python',
            'dataset':policy['dataset'],'case':'F1','seed':2026,'fes_per_node':[40]*20,
@@ -82,6 +82,7 @@ def main():
             config=json.loads(z.read('competition.yaml'))
             assert config['version']==2 and not config['auto_run_submissions']
             assert config['leaderboards'][0]['hidden']
+            assert 'starting_kit/pilot_policy.json' not in z.namelist()
             assert all(k in z.namelist() for k in ('ingestion.zip','scoring.zip','logo.png','starting_kit/rpc_cpp_search.zip'))
             assert b'PRIVATE KEY' not in z.read('ingestion.zip')
             for name in ('ingestion.zip','scoring.zip'):
