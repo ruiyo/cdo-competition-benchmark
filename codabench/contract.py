@@ -5,8 +5,10 @@ import hashlib
 import json
 import math
 import re
+import secrets
 import stat
 import struct
+import time
 import subprocess
 import tempfile
 import zipfile
@@ -15,6 +17,7 @@ from pathlib import Path
 MAX_ZIP=32*1024*1024
 MAX_FILES=2048
 MAX_RECEIPT=1024*1024
+MAX_METADATA=16*1024
 MAX_MANIFEST=65536
 HEADER=struct.Struct('!I')
 SCHEMA='cdo.codabench.receipt.v1'
@@ -52,6 +55,28 @@ def invalid_constant(x): raise ValueError('Invalid JSON constant')
 
 def decode(data):
     return json.loads(data,object_pairs_hook=unique,parse_constant=invalid_constant)
+
+def bridge_job_id(policy,submission_sha256):
+    require(isinstance(submission_sha256,str) and
+            re.fullmatch(r'[a-f0-9]{64}',submission_sha256) is not None,
+            'Invalid submission digest')
+    policy_sha256=digest(canonical(policy))
+    return digest(canonical({'policy_sha256':policy_sha256,
+                             'submission_sha256':submission_sha256}))
+
+
+def make_bridge_request(action,policy,payload):
+    require(action in ('evaluate','cancel'),'Invalid Bridge action')
+    submission_sha256=digest(payload)
+    policy_sha256=digest(canonical(policy))
+    metadata={'schema':'cdo.bridge.request.v1','action':action,
+              'job_id':bridge_job_id(policy,submission_sha256),
+              'nonce':secrets.token_hex(32),'issued_at':int(time.time()),
+              'policy_sha256':policy_sha256,
+              'submission_sha256':submission_sha256,
+              'payload_bytes':len(payload)}
+    return metadata
+
 
 def read_json(path,limit=MAX_RECEIPT):
     require(path.is_file() and not path.is_symlink(),'Expected regular JSON file')

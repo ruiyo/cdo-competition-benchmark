@@ -12,6 +12,7 @@ on:
       - 'tools/validate_private_dataset.py'
       - 'tests/test_source_compliance.py'
       - 'tests/test_hidden_dataset_provider.py'
+      - 'tests/test_bridge_job_manager.py'
       - 'tools/agent_protocol.py'
       - 'tools/standard_*.py'
       - 'sdk/**'
@@ -55,6 +56,7 @@ jobs:
           python3 tests/codabench_multi_test.py
           python3 tests/test_source_compliance.py
           python3 tests/test_hidden_dataset_provider.py
+          python3 tests/test_bridge_job_manager.py
           python3 tools/prepare.py
           python3 tools/audit.py
           python3 tools/prepare_baselines.py
@@ -96,7 +98,7 @@ jobs:
           python3 -m zipfile -e "$out/bundle/$bundle" "$private/bundle"
           python3 -m zipfile -e "$private/bundle/ingestion.zip" "$private/ingestion"
           python3 -m zipfile -e "$private/bundle/scoring.zip" "$private/scoring"
-          python3 -u codabench/bridge.py --socket "$private/endpoint/evaluate.sock" --key "$private/key.pem" --plan "$plan" > "$out/bridge.log" 2>&1 &
+          python3 -u codabench/bridge.py --socket "$private/endpoint/evaluate.sock" --key "$private/key.pem" --plan "$plan" --job-store-dir "$RUNNER_TEMP/cdo-job-store" --max-concurrent-jobs 1 > "$out/bridge.log" 2>&1 &
           bridge_pid=$!
           for i in $(seq 1 100); do
             if grep -q BRIDGE_READY "$out/bridge.log"; then break; fi

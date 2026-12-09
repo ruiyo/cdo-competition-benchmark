@@ -345,13 +345,15 @@ async def sample_host_memory(session):
             pass
         await asyncio.sleep(.5)
 
-async def execute(session,stage,submission,artifact,backend,logdir,timeout,transport,channel='stdio'):
+async def execute(session,stage,submission,artifact,backend,logdir,timeout,transport,channel='stdio',cancel_event=None):
     procs=[];names=[];tasks=[];endpoints=[]
     token='cdo-'+uuid.uuid4().hex[:16]
     logdir.mkdir(parents=True,exist_ok=True)
     sockets=tempfile.TemporaryDirectory(prefix='cdo-sock-') if channel=='unix' else None
     async def run():
         for node in range(session.n):
+            if cancel_event is not None and cancel_event.is_set():
+                raise asyncio.CancelledError
             name=f'{token}-{node}'
             socket_dir=None
             connected=None
@@ -367,10 +369,36 @@ async def execute(session,stage,submission,artifact,backend,logdir,timeout,trans
             procs.append(p)
             tasks.append(asyncio.create_task(serve(p,node,session,logdir/f'node_{node:03d}.stderr.log',transport,connected)))
         await asyncio.gather(*tasks)
+    async def wait_for_cancel():
+        while cancel_event is not None and not cancel_event.is_set():
+            await asyncio.sleep(0.1)
     monitor=asyncio.create_task(sample_host_memory(session))
+    run_task=asyncio.create_task(run())
+    cancel_task=asyncio.create_task(wait_for_cancel()) if cancel_event is not None else None
     try:
-        await asyncio.wait_for(run(),timeout=timeout)
+        if cancel_task is None:
+            await asyncio.wait_for(run_task,timeout=timeout)
+        else:
+            done,_=await asyncio.wait((run_task,cancel_task),timeout=timeout,
+                                      return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                raise asyncio.TimeoutError
+            if run_task in done:
+                cancel_task.cancel()
+                await run_task
+            elif cancel_task in done and cancel_event.is_set():
+                raise asyncio.CancelledError
+            else:
+                cancel_task.cancel()
+                await run_task
     finally:
+        if cancel_task is not None and not cancel_task.done():
+            cancel_task.cancel()
+        if not run_task.done():
+            run_task.cancel()
+        await asyncio.gather(run_task,return_exceptions=True)
+        if cancel_task is not None:
+            await asyncio.gather(cancel_task,return_exceptions=True)
         monitor.cancel()
         await asyncio.gather(monitor,return_exceptions=True)
         for t in tasks:
@@ -405,7 +433,7 @@ def make_record(dataset,case,seed,plan,session,seconds,solutions):
             'cost_per_node':costs,'communication_cost_total':sum(costs),'communication_cost_mean':sum(costs)/n,
             'control_messages_per_node':[0]*n,'control_messages_total':0}
 
-def test(args,dataset=None):
+def test(args,dataset=None,cancel_event=None):
     require(args.channel=='stdio' or args.backend=='docker','Unix channel is available only for isolated Docker agents')
     root,submission=load_submission(args.submission)
     # The public development default is unchanged. The trusted Bridge may inject
@@ -437,6 +465,8 @@ def test(args,dataset=None):
             artifact=asyncio.run(compile_cpp(stage,submission,temp,args.backend,out/'compile.log')) if submission['language']=='cpp' else None
             for case in plan['cases']:
                 for seed in plan['seeds']:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise asyncio.CancelledError
                     stem=f'{case}_{seed}'
                     entry={'algorithm_id':submission['algorithm_id'],'case':case,'seed':seed,'status':'fail'}
                     session=None
@@ -444,7 +474,7 @@ def test(args,dataset=None):
                     try:
                         oracle=validate_local_oracle(dataset.create_local_oracle(case),dataset.case_info(case))
                         session=Session(oracle,seed,plan['max_fes_per_node'],plan['termination'])
-                        asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds'],args.transport,args.channel))
+                        asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds'],args.transport,args.channel,cancel_event))
                         record=make_record(dataset,case,seed,plan,session,time.monotonic()-start,out/(stem+'.csv'))
                         write_json(out/(stem+'.native.json'),record)
                         entry.update(evaluate(dataset,plan,case,seed,record,out/(stem+'.csv')))

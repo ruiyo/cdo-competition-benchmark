@@ -245,3 +245,26 @@ performed by recording these results.
 ## V0.8.2 prioritized deployment adjustment
 
 The organizer chose to prioritize actual automatic optimization before production-level standards. A separate unpublished trusted-code-only mode runs ordinary SDK agent subprocesses within the existing worker, with bundled offline dependencies for the observed legacy image. It does not need the approved bridge for these cooperative tests. See [private hosted optimization](HOSTED_TRUSTED_OPTIMIZATION.md). This explicitly defers adversarial isolation and official rankings rather than certifying them. Only public data and organizer-owned/reviewed submissions are permitted. The existing isolated deployment route is retained for later external participants.
+
+
+## Bridge request protocol v2 — 2026-12-09
+
+The Bridge now uses a two-frame request (metadata plus submission bytes). It
+validates a timestamped one-time nonce, policy digest, payload digest/length,
+and a deterministic job ID. Successful signed receipts are cached in an
+owner-only job store so an identical retry does not rerun the optimizer.
+Linux `SO_PEERCRED` UID/GID checks are required in hidden-private mode. The
+Bridge uses a threaded Unix server so an administrator cancellation request
+can be processed while an evaluation is active; the default evaluation
+concurrency remains one, and cancelled Docker process groups are cleaned up by
+the runner. `codabench/cancel_bridge_job.py` is the administrator-side cancel
+client.
+
+Before deployment, the operator must determine the host UID/GID presented by
+the approved ingestion container and start the Bridge with matching
+`--allowed-uid` and `--allowed-gid`. The job cache directory must be owner-only
+and outside the public repository. The current Codabench adapter does not yet
+receive a verified platform cancellation callback; the cancel client is an
+available operator hook, not proof that platform-level cancellation is wired.
+The real Worker must pass a live UID/GID, replay, retry, cancel and resource
+acceptance test before public registration.

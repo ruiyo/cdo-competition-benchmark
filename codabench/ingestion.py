@@ -2,7 +2,7 @@
 import argparse
 import socket
 from pathlib import Path
-from contract import MAX_ZIP,MAX_RECEIPT,read_archive,receive,send,decode,digest,read_json,validate_receipt,write_json,require
+from contract import MAX_ZIP,MAX_RECEIPT,MAX_METADATA,read_archive,receive,send,decode,digest,read_json,validate_receipt,write_json,require,canonical,make_bridge_request
 
 from multi_policy import validate_evaluation,wait_seconds
 
@@ -21,6 +21,8 @@ def main():
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:
         s.settimeout(wait_seconds(policy))
         s.connect(str(a.socket))
+        metadata=make_bridge_request('evaluate',policy,data)
+        send(s,canonical(metadata),MAX_METADATA)
         send(s,data,MAX_ZIP)
         response=decode(receive(s,MAX_RECEIPT))
     require(isinstance(response,dict) and response.get('ok') is True,'Isolated evaluation unavailable or rejected')

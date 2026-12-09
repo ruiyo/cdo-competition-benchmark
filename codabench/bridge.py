@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
-"""Admin-only, single-job Unix socket bridge to the existing isolated runner."""
+"""Admin-only Bridge with replay protection, idempotency and cancellation."""
 from __future__ import annotations
 import argparse
+import asyncio
 import os
-import stat
+import re
+import socket
 import socketserver
+import stat
+import struct
 import sys
 import tempfile
+import threading
+import time
 import traceback
+import uuid
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -16,9 +23,11 @@ from common import DEFAULT_WORK
 from standard_dataset import Legacy2025Dataset,load_private_dataset
 from competition import load_plan
 import rpc_competition as runner
-from contract import MAX_ZIP,MAX_RECEIPT,SCHEMA,canonical,digest,read_json,require,receive,send,safe_extract,signature
+from contract import (MAX_ZIP,MAX_RECEIPT,MAX_METADATA,SCHEMA,canonical,digest,
+                      read_json,require,receive,send,safe_extract,signature,decode,
+                      bridge_job_id)
+from multi_policy import make_policy,make_receipt,wait_seconds
 
-from multi_policy import make_policy,make_receipt
 
 class Evaluation:
     def __init__(self,args):
@@ -46,41 +55,218 @@ class Evaluation:
         self.policy=make_policy(plan,{c:ds.case_info(c)['nodes'] for c in plan['cases']})
         require(args.key.is_file() and not args.key.is_symlink(),'Missing private signing key')
         require(args.key.stat().st_mode&0o077==0,'Private key must not be group/world accessible')
-        # Reject unavailable runtime before listening.
         import subprocess
-        key_info=subprocess.run(['openssl','pkey','-in',str(args.key),'-text','-noout'],check=True,capture_output=True,timeout=10).stdout
+        key_info=subprocess.run(['openssl','pkey','-in',str(args.key),'-text','-noout'],
+                                check=True,capture_output=True,timeout=10).stdout
         require(b'ED25519' in key_info.upper(),'Ed25519 key required')
         subprocess.run(['docker','info'],check=True,capture_output=True,timeout=30)
         for image in runner.IMAGES.values():
             subprocess.run(['docker','image','inspect',image],check=True,capture_output=True,timeout=30)
 
-    def evaluate(self,data):
+    def evaluate(self,data,cancel_event=None):
         with tempfile.TemporaryDirectory(prefix='cdo-pilot-') as tmp:
             p=Path(tmp);sub=p/'submission';out=p/'report'
             safe_extract(data,sub)
             _,manifest=runner.load_submission(sub)
-            # Use the in-memory policy snapshot rather than a mutable plan path.
             frozen_plan=p/'plan.json';frozen_plan.write_bytes(canonical(self.plan))
             args=argparse.Namespace(submission=sub,work=self.args.work,plan=frozen_plan,
                                     output=out,backend='docker',transport='binary',channel='unix')
-            require(runner.test(args,dataset=self.dataset)==0,'Isolated run failed')
-            s=read_json(out/'summary.json')
+            require(runner.test(args,dataset=self.dataset,cancel_event=cancel_event)==0,
+                    'Isolated run failed')
+            summary=read_json(out/'summary.json')
             rows=read_json(out/'runs.json')
-            receipt=make_receipt(data,manifest,s,rows,self.policy)
+            receipt=make_receipt(data,manifest,summary,rows,self.policy)
             return {'receipt':receipt,'signature':signature(receipt,self.args.key)}
 
+
+class JobManager:
+    """Single-resource evaluator with persistent idempotency and cancel signals."""
+    def __init__(self,evaluator,store_dir,max_concurrent_jobs=1):
+        require(type(max_concurrent_jobs) is int and 1<=max_concurrent_jobs<=4,
+                'Invalid Bridge concurrency')
+        raw=Path(store_dir)
+        require(not raw.is_symlink(),'Bridge job store must not be a symlink')
+        raw.mkdir(parents=True,exist_ok=True,mode=0o700)
+        os.chmod(raw,0o700)
+        self.store_dir=raw.resolve(strict=True)
+        require(self.store_dir.is_dir() and self.store_dir!=ROOT and ROOT not in self.store_dir.parents,
+                'Bridge job store must be outside the public repository')
+        require(stat.S_IMODE(self.store_dir.stat().st_mode)&0o077==0,
+                'Bridge job store must be owner-only')
+        self.evaluator=evaluator
+        self.policy=evaluator.policy
+        self.policy_sha256=digest(canonical(self.policy))
+        self.wait_timeout=wait_seconds(self.policy)+60
+        self.lock=threading.RLock()
+        self.active={}
+        self.nonces={}
+        self.semaphore=threading.BoundedSemaphore(max_concurrent_jobs)
+
+    def _accept_nonce(self,nonce,issued_at):
+        now=int(time.time())
+        require(type(issued_at) is int and abs(now-issued_at)<=300,
+                'Bridge request timestamp outside allowed window')
+        require(isinstance(nonce,str) and re.fullmatch(r'[a-f0-9]{64}',nonce) is not None,
+                'Invalid Bridge nonce')
+        with self.lock:
+            stale=[key for key,stamp in self.nonces.items() if now-stamp>600]
+            for key in stale:
+                self.nonces.pop(key,None)
+            require(nonce not in self.nonces,'Bridge request replay detected')
+            self.nonces[nonce]=now
+
+    def _validate_metadata(self,metadata,action):
+        fields={'schema','action','job_id','nonce','issued_at','policy_sha256',
+                'submission_sha256','payload_bytes'}
+        require(isinstance(metadata,dict) and set(metadata)==fields,
+                'Invalid Bridge request metadata')
+        require(metadata['schema']=='cdo.bridge.request.v1' and metadata['action']==action,
+                'Unsupported Bridge request')
+        require(metadata['policy_sha256']==self.policy_sha256,
+                'Bridge policy version mismatch')
+        require(type(metadata['payload_bytes']) is int and 0<metadata['payload_bytes']<=MAX_ZIP,
+                'Invalid Bridge payload length')
+        expected=bridge_job_id(self.policy,metadata['submission_sha256'])
+        require(metadata['job_id']==expected,'Bridge job identity mismatch')
+        self._accept_nonce(metadata['nonce'],metadata['issued_at'])
+        return expected,metadata['submission_sha256']
+
+    def _cache_path(self,job_id):
+        return self.store_dir/(job_id+'.json')
+
+    def _read_cached(self,job_id,payload_sha256):
+        path=self._cache_path(job_id)
+        if not path.exists():
+            return None
+        require(not path.is_symlink() and path.is_file(),
+                'Bridge idempotency cache entry must be a regular file')
+        cached=read_json(path)
+        require(isinstance(cached,dict) and set(cached)=={
+            'schema','job_id','payload_sha256','evaluation'},
+            'Invalid Bridge idempotency cache entry')
+        require(cached['schema']=='cdo.bridge.cache.v1' and
+                cached['job_id']==job_id and cached['payload_sha256']==payload_sha256,
+                'Bridge idempotency cache mismatch')
+        return cached['evaluation']
+
+    def _write_cached(self,job_id,payload_sha256,evaluation):
+        data=canonical({'schema':'cdo.bridge.cache.v1','job_id':job_id,
+                        'payload_sha256':payload_sha256,'evaluation':evaluation})
+        require(len(data)<=MAX_RECEIPT,'Bridge idempotency cache entry too large')
+        path=self._cache_path(job_id)
+        temp=self.store_dir/('.'+job_id+'.'+uuid.uuid4().hex+'.tmp')
+        fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        try:
+            with os.fdopen(fd,'wb') as stream:
+                stream.write(data);stream.flush();os.fsync(stream.fileno())
+            os.replace(temp,path)
+            os.chmod(path,0o600)
+        finally:
+            try: temp.unlink(missing_ok=True)
+            except OSError: pass
+
+    def evaluate_request(self,metadata,payload):
+        job_id,payload_sha256=self._validate_metadata(metadata,'evaluate')
+        require(len(payload)==metadata['payload_bytes'] and digest(payload)==payload_sha256,
+                'Bridge payload digest/length mismatch')
+        cached=self._read_cached(job_id,payload_sha256)
+        if cached is not None:
+            return cached
+        with self.lock:
+            cached=self._read_cached(job_id,payload_sha256)
+            if cached is not None:
+                return cached
+            record=self.active.get(job_id)
+            if record is not None:
+                require(record['payload_sha256']==payload_sha256,'Bridge job ID collision')
+                owner=False
+            else:
+                record={'payload_sha256':payload_sha256,'cancel_event':threading.Event(),
+                        'done':threading.Event(),'status':'running','evaluation':None}
+                self.active[job_id]=record
+                owner=True
+        if not owner:
+            if not record['done'].wait(self.wait_timeout):
+                raise TimeoutError('Existing Bridge job did not finish')
+            if record['status']=='complete':
+                return record['evaluation']
+            raise ValueError('Existing Bridge job was cancelled or failed')
+        try:
+            with self.semaphore:
+                if record['cancel_event'].is_set():
+                    raise asyncio.CancelledError
+                evaluation=self.evaluator.evaluate(payload,record['cancel_event'])
+                require(isinstance(evaluation,dict) and set(evaluation)=={'receipt','signature'},
+                        'Evaluator returned an invalid signed receipt')
+                self._write_cached(job_id,payload_sha256,evaluation)
+                record['evaluation']=evaluation
+                record['status']='complete'
+                return evaluation
+        except asyncio.CancelledError:
+            record['status']='cancelled'
+            raise
+        except Exception:
+            record['status']='failed'
+            raise
+        finally:
+            record['done'].set()
+            with self.lock:
+                self.active.pop(job_id,None)
+
+    def cancel_request(self,metadata):
+        job_id,payload_sha256=self._validate_metadata(metadata,'cancel')
+        with self.lock:
+            record=self.active.get(job_id)
+            if record is not None:
+                require(record['payload_sha256']==payload_sha256,'Bridge cancel payload mismatch')
+                if record['status']=='running' and not record['done'].is_set():
+                    record['cancel_event'].set()
+                    return {'job_found':True,'cancel_requested':True,'already_completed':False}
+                if record['status']=='complete':
+                    return {'job_found':True,'cancel_requested':False,'already_completed':True}
+        cached=self._read_cached(job_id,payload_sha256)
+        if cached is not None:
+            return {'job_found':True,'cancel_requested':False,'already_completed':True}
+        return {'job_found':False,'cancel_requested':False,'already_completed':False}
+
+
 class Handler(socketserver.BaseRequestHandler):
+    def verify_peer(self):
+        uid=self.server.allowed_uid
+        gid=self.server.allowed_gid
+        if uid is None and gid is None:
+            return
+        require(uid is not None and gid is not None and hasattr(socket,'SO_PEERCRED'),
+                'Bridge peer credential verification unavailable')
+        raw=self.request.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i'))
+        pid,peer_uid,peer_gid=struct.unpack('3i',raw)
+        require(peer_uid==uid and peer_gid==gid,'Unauthorized Bridge caller')
+
     def handle(self):
         self.request.settimeout(60)
         try:
-            data=receive(self.request,MAX_ZIP)
-            result=self.server.evaluator.evaluate(data)
-            send(self.request,canonical({'ok':True,'evaluation':result}),MAX_RECEIPT)
+            self.verify_peer()
+            metadata=decode(receive(self.request,MAX_METADATA))
+            if metadata.get('action')=='cancel':
+                result=self.server.jobs.cancel_request(metadata)
+                send(self.request,canonical({'ok':True,'cancellation':result}),MAX_RECEIPT)
+                return
+            payload=receive(self.request,MAX_ZIP)
+            result=self.server.jobs.evaluate_request(metadata,payload)
+            send(self.request,canonical({'ok':True,'evaluation':result,'job_id':metadata['job_id']}),MAX_RECEIPT)
+        except asyncio.CancelledError:
+            try: send(self.request,canonical({'ok':False,'error':'Evaluation cancelled'}),MAX_RECEIPT)
+            except OSError: pass
         except Exception:
-            # Administrator logs only; never relay paths, private data or raw agent logs.
             traceback.print_exc()
             try: send(self.request,canonical({'ok':False,'error':'Submission rejected or isolated evaluation failed'}),MAX_RECEIPT)
             except OSError: pass
+
+
+class ThreadingUnixStreamServer(socketserver.ThreadingMixIn,socketserver.UnixStreamServer):
+    daemon_threads=True
+    block_on_close=False
+
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
@@ -91,17 +277,30 @@ def main():
     p.add_argument('--dataset-mode',choices=('legacy2025','hidden-private'),default='legacy2025')
     p.add_argument('--private-provider-dir',type=Path,default=Path('/opt/cdo-private/provider'))
     p.add_argument('--private-data-dir',type=Path,default=Path('/var/lib/cdo-private'))
+    p.add_argument('--job-store-dir',type=Path,default=Path('/var/lib/cdo-private/jobs'))
+    p.add_argument('--allowed-uid',type=int)
+    p.add_argument('--allowed-gid',type=int)
+    p.add_argument('--max-concurrent-jobs',type=int,default=1)
     a=p.parse_args()
     a.socket=a.socket.absolute()
-    require(a.socket.parent.is_dir() and not a.socket.exists(),'Use a new socket inside an admin-controlled directory')
+    require(a.socket.parent.is_dir() and not a.socket.exists(),
+            'Use a new socket inside an admin-controlled directory')
+    if a.dataset_mode=='hidden-private':
+        require(a.allowed_uid is not None and a.allowed_gid is not None,
+                'Hidden Bridge mode requires approved ingestion UID and GID')
     evaluator=Evaluation(a)
-    # One active submission; permissions on the socket directory are the admin's trust boundary.
+    jobs=JobManager(evaluator,a.job_store_dir,a.max_concurrent_jobs)
     try:
-        with socketserver.UnixStreamServer(str(a.socket),Handler) as server:
+        with ThreadingUnixStreamServer(str(a.socket),Handler) as server:
             os.chmod(a.socket,0o660)
             server.evaluator=evaluator
+            server.jobs=jobs
+            server.allowed_uid=a.allowed_uid
+            server.allowed_gid=a.allowed_gid
             print('BRIDGE_READY',flush=True)
             server.serve_forever(poll_interval=.2)
     finally:
         a.socket.unlink(missing_ok=True)
+
+
 if __name__=='__main__': main()

@@ -139,3 +139,15 @@ The report is written outside the public repository with owner-only permissions.
 It compares fitness only within the same hidden case and seed and summarizes
 families separately; it does not create an official cross-family raw-fitness
 ranking.
+
+
+## 9. Bridge request lifecycle
+
+The Bridge request protocol binds a request to the active policy and submission
+content, rejects stale/replayed nonces, caches completed receipts by a stable
+job digest, and accepts an administrator cancellation request. Hidden mode
+also checks Linux Unix-socket peer credentials against the operator-approved
+ingestion UID/GID. The current concurrency default is one active optimizer
+job; the threaded server exists so cancellation and duplicate retries can be
+handled while a job is running. Platform cancellation callbacks and the
+production Worker UID/GID still require live operator integration.
