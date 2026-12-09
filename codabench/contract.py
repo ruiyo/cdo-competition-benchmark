@@ -16,7 +16,7 @@ from pathlib import Path
 
 MAX_ZIP=32*1024*1024
 MAX_FILES=2048
-MAX_RECEIPT=1024*1024
+MAX_RECEIPT=4*1024*1024  # Bounded complete 28-case / 3-seed audit envelope
 MAX_METADATA=16*1024
 MAX_MANIFEST=65536
 HEADER=struct.Struct('!I')

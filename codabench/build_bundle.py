@@ -90,7 +90,7 @@ def write_new_private(path,data):
     finally:
         Path(tmp).unlink(missing_ok=True)
 
-def build(output,public_key,image,start,queue=None,profile='single',policy_output=None,plan_path=None,nodes_json=None):
+def build(output,public_key,image,start,queue=None,profile='single',policy_output=None,plan_path=None,nodes_json=None,*,hidden_execution_seconds=7200):
     require(profile in ('single','multi','hidden'),'Unknown competition profile')
     if profile=='hidden':
         output=private_output_dir(output)
@@ -136,7 +136,12 @@ def build(output,public_key,image,start,queue=None,profile='single',policy_outpu
     # exceed the fixed Codabench phase limit. Long scientific studies use
     # organizer-only alternative plans rather than this pilot bundle.
     if hidden:
-        require(wait_seconds(policy)<=7200,'Hidden plan exceeds the pilot phase time limit')
+        require(type(hidden_execution_seconds) is int and 7200<=hidden_execution_seconds<=1209600,
+                'Invalid operator-approved execution limit')
+        require(hidden_execution_seconds==7200 or bool(queue),
+                'Extended evaluation requires an approved dedicated queue')
+        require(wait_seconds(policy)<=hidden_execution_seconds,
+                'Hidden plan exceeds the approved phase time limit')
     multi='receipt_schema' in policy
     overview=(HERE/'pages/overview.md').read_text()
     if hidden:
@@ -185,7 +190,7 @@ def build(output,public_key,image,start,queue=None,profile='single',policy_outpu
           'can_participants_make_submissions_public':False,'enable_detailed_results':False,
           'pages':[{'title':'Overview','file':'pages/overview.md'},{'title':'Participation','file':'pages/participate.md'}],
           'phases':[{'index':0,'name':'Private engineering pilot','start':start,'tasks':[0],
-                     'execution_time_limit':7200 if hidden else 1200 if multi else 900,'max_submissions':10,'max_submissions_per_day':3,
+                     'execution_time_limit':hidden_execution_seconds if hidden else 1200 if multi else 900,'max_submissions':10,'max_submissions_per_day':3,
                      'hide_output':True,'hide_prediction_output':True,'hide_score_output':True,
                      'accepts_only_result_submissions':False,'starting_kit':'starting_kit'}],
           'tasks':[{'index':0,'name':name,'ingestion_program':'ingestion.zip',
@@ -232,14 +237,19 @@ def main():
     p.add_argument('--validation-end',help='Validation closing time UTC (dual)')
     p.add_argument('--test-start',help='Hidden test opening time UTC (dual)')
     p.add_argument('--test-end',help='Hidden test closing time UTC (dual)')
+    p.add_argument('--validation-execution-seconds',type=int,default=7200,help='Operator-approved dual validation wall limit')
+    p.add_argument('--test-execution-seconds',type=int,default=7200,help='Operator-approved dual test wall limit')
     a=p.parse_args()
     if a.profile=='dual':
         from build_dual_bundle import build_dual
         require(a.policy_output is None,'Dual uses two embedded policies; use deployment preflight for their fingerprints')
         return build_dual(a.output,a.validation_public_key,a.public_key,a.image,a.start,
                           a.validation_end,a.test_start,a.test_end,a.plan,a.nodes_json,
-                          validation_plan=a.validation_plan,queue=a.queue)
+                          validation_plan=a.validation_plan,queue=a.queue,
+                          validation_execution_seconds=a.validation_execution_seconds,
+                          test_execution_seconds=a.test_execution_seconds)
     require(not any((a.validation_public_key,a.validation_plan,a.validation_end,a.test_start,a.test_end)),
             'Dual options require --profile dual')
+    require(a.validation_execution_seconds==a.test_execution_seconds==7200,'Extended phase limits require dual profile')
     build(a.output,a.public_key,a.image,a.start,a.queue,a.profile,a.policy_output,a.plan,a.nodes_json)
 if __name__=='__main__': main()

@@ -31,10 +31,10 @@ def make_policy(plan,actual_nodes=None):
     require(isinstance(cases,list) and 1<=len(cases)<=(12 if hidden else 28) and
             all(isinstance(c,str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}',c) for c in cases) and
             len(set(cases))==len(cases),'Invalid case list')
-    require(isinstance(seeds,list) and 1<=len(seeds)<=(3 if hidden else 2) and
+    require(isinstance(seeds,list) and 1<=len(seeds)<=3 and
             all(type(s) is int and 0<=s<2**64 for s in seeds) and len(set(seeds))==len(seeds),
             'Invalid seed list')
-    budget_limit=3000000 if hidden else 10000
+    budget_limit=3000000
     require(type(plan['max_fes_per_node']) is int and 0<plan['max_fes_per_node']<=budget_limit and
             plan['termination'] in ('budget','natural'),'Invalid FE budget or termination')
     if 'max_fes_overrun_per_node' in plan:
@@ -54,7 +54,7 @@ def make_policy(plan,actual_nodes=None):
         if not hidden:
             require(nodes=={c:CASE_NODES[c] for c in cases},'Public case metadata mismatch')
     single=len(cases)==len(seeds)==1
-    timeout_limit=7200 if hidden else (300 if single else 90)
+    timeout_limit=86400 if plan['max_fes_per_node']>10000 else (7200 if hidden else (300 if single else 90))
     require(type(plan['timeout_seconds']) is int and 0<plan['timeout_seconds']<=timeout_limit,
             'Invalid per-run timeout')
     if single:
@@ -82,6 +82,10 @@ def ordered_pairs(policy):
 def wait_seconds(policy):
     # Sum all per-run timeouts plus compilation/startup/cleanup allowance.
     validate_policy(policy)
+    if policy['max_fes_per_node']>10000:
+        # Conservative serial ceiling, including per-pair compilation,
+        # startup and teardown. Parallel scheduling never reduces this bound.
+        return len(ordered_pairs(policy))*(policy['timeout_seconds']+480)+300
     if 'receipt_schema' not in policy: return 750 if not policy['dataset']['id'].startswith('cdo-hidden-') else policy['timeout_seconds']+480
     return len(ordered_pairs(policy))*policy['timeout_seconds']+300
 

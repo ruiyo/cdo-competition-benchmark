@@ -13,7 +13,7 @@ import zipfile
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'codabench'))
 from build_dual_bundle import build_dual, ROUTES, VALIDATION_PLAN
-from contract import canonical, signature, make_bridge_request, digest
+from contract import canonical, signature, make_bridge_request, digest, MAX_RECEIPT
 from multi_policy import make_policy, make_receipt, validate_evaluation, ordered_pairs, wait_seconds
 from codabench_multi_test import audit_fixture, source_review_fixture
 
@@ -67,6 +67,28 @@ def main():
         rejects(lambda:build_dual(root/'bad-date',vp,tp,image,
             schedule[0],schedule[2],schedule[0],schedule[3],hp,np))
         rejects(lambda:build_dual(root/'same-key',vp,vp,image,*schedule,hp,np))
+        # Formal candidate metadata only: no actual 3-million-FE run here.
+        formal=ROOT/'test_plans/codabench_validation_formal_candidate.json'
+        formal_policy=make_policy(json.loads(formal.read_text()))
+        assert len(ordered_pairs(formal_policy))==84
+        assert formal_policy['max_fes_per_node']==3000000
+        assert formal_policy['max_fes_overrun_per_node']==3000
+        envelope=signed_fixture(formal_policy,vk)
+        assert len(canonical(envelope))<MAX_RECEIPT-4096
+        validate_evaluation(envelope,formal_policy,vp)
+        limit=wait_seconds(formal_policy)+600
+        rejects(lambda:build_dual(root/'formal-no-limit',vp,tp,image,*schedule,hp,np,
+                                  validation_plan=formal))
+        rejects(lambda:build_dual(root/'formal-no-queue',vp,tp,image,*schedule,hp,np,
+                                  validation_plan=formal,validation_execution_seconds=limit))
+        formal_bundle=build_dual(root/'formal',vp,tp,image,*schedule,hp,np,
+                         validation_plan=formal,validation_execution_seconds=limit,
+                         queue='synthetic-approved-queue')
+        with zipfile.ZipFile(formal_bundle) as z:
+            conf=json.loads(z.read('competition.yaml'))
+            assert conf['phases'][0]['execution_time_limit']==limit
+            assert conf['phases'][1]['execution_time_limit']==7200
+            assert json.loads(z.read('starting_kit/validation_plan.json'))==json.loads(formal.read_text())
         hp.chmod(0o644)
         rejects(lambda:build_dual(root/'unsafe-plan',vp,tp,image,*schedule,hp,np))
         hp.chmod(0o600)

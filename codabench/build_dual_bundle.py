@@ -61,11 +61,11 @@ def adapter_pair(policy, public_key, phase):
     return ingestion, scoring
 
 
-def phase_config(index, name, start, end, policy):
+def phase_config(index, name, start, end, policy, execution_seconds=MAX_PHASE_SECONDS):
     # Hide raw logs and predictions even during public validation. Public
     # validation metrics are visible on the leaderboard, not in raw receipts.
     return {'index':index,'name':name,'start':start,'end':end,'tasks':[index],
-            'execution_time_limit':MAX_PHASE_SECONDS,'max_submissions':30 if index==0 else 1,
+            'execution_time_limit':execution_seconds,'max_submissions':30 if index==0 else 1,
             'max_submissions_per_day':5 if index==0 else 1,'hide_output':True,
             'hide_prediction_output':True,'hide_score_output':True,
             'accepts_only_result_submissions':False,'starting_kit':'starting_kit',
@@ -118,9 +118,16 @@ No private test data or signing key is distributed in the Starting Kit.
 
 def build_dual(output, validation_public_key, test_public_key, image,
                start, validation_end, test_start, test_end,
-               hidden_plan, hidden_nodes, *, validation_plan=None, queue=None):
+               hidden_plan, hidden_nodes, *, validation_plan=None, queue=None,
+               validation_execution_seconds=MAX_PHASE_SECONDS,
+               test_execution_seconds=MAX_PHASE_SECONDS):
     start, validation_end, test_start, test_end = dates(
         start,validation_end,test_start,test_end)
+    for limit in (validation_execution_seconds,test_execution_seconds):
+        require(type(limit) is int and MAX_PHASE_SECONDS<=limit<=1209600,
+                'Invalid operator-approved execution limit')
+        require(limit==MAX_PHASE_SECONDS or bool(queue),
+                'Extended evaluation requires an approved dedicated queue')
     require(hidden_plan is not None and hidden_nodes is not None,
             'Hidden plan and node map are required')
     validation_key = normalized_key(validation_public_key)
@@ -133,7 +140,7 @@ def build_dual(output, validation_public_key, test_public_key, image,
     require(validation_policy['termination']=='budget' and
             'max_fes_overrun_per_node' in validation_policy,
             'Validation requires an explicitly capped FE plan')
-    require(wait_seconds(validation_policy)<=MAX_PHASE_SECONDS,
+    require(wait_seconds(validation_policy)+(600 if validation_execution_seconds>MAX_PHASE_SECONDS else 0)<=validation_execution_seconds,
             'Validation plan exceeds the phase allowance')
     output = private_output_dir(output)
     names = (DUAL_NAME,'rpc_numpy_search.zip','rpc_cpp_search.zip')
@@ -146,7 +153,7 @@ def build_dual(output, validation_public_key, test_public_key, image,
         temp = Path(tmp)
         hidden = build(temp/'hidden',Path(test_public_key),image,test_start,
                        queue=queue,profile='hidden',plan_path=Path(hidden_plan),
-                       nodes_json=Path(hidden_nodes))
+                       nodes_json=Path(hidden_nodes),hidden_execution_seconds=test_execution_seconds)
         with zipfile.ZipFile(hidden) as z:
             base={name:z.read(name) for name in z.namelist()}
         with zipfile.ZipFile(io.BytesIO(base.pop('ingestion.zip'))) as z:
@@ -156,7 +163,7 @@ def build_dual(output, validation_public_key, test_public_key, image,
         require(test_policy['termination']=='budget' and
                 'max_fes_overrun_per_node' in test_policy,
                 'Test requires an explicitly capped FE plan')
-        require(wait_seconds(test_policy)<=MAX_PHASE_SECONDS,
+        require(wait_seconds(test_policy)+(600 if test_execution_seconds>MAX_PHASE_SECONDS else 0)<=test_execution_seconds,
                 'Test plan exceeds the phase allowance')
         conf=json.loads(base['competition.yaml'])
         conf.update(title='DCBO — validation and hidden test (engineering pilot)',
@@ -164,8 +171,8 @@ def build_dual(output, validation_public_key, test_public_key, image,
             auto_run_submissions=True,registration_auto_approve=False,
             make_programs_available=False,make_input_data_available=False,
             enable_detailed_results=False,
-            phases=[phase_config(0,'Validation — public benchmark',start,validation_end,validation_policy),
-                    phase_config(1,'Test — hidden benchmark',test_start,test_end,test_policy)],
+            phases=[phase_config(0,'Validation — public benchmark',start,validation_end,validation_policy,validation_execution_seconds),
+                    phase_config(1,'Test — hidden benchmark',test_start,test_end,test_policy,test_execution_seconds)],
             tasks=[{'index':i,'name':label,'ingestion_program':phase+'_ingestion.zip',
                     'scoring_program':phase+'_scoring.zip'}
                    for i,(phase,label) in enumerate((('validation','Public validation'),
