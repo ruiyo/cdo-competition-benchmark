@@ -20,6 +20,7 @@ on:
       - 'tools/prepare_baselines.py'
       - 'tests/codabench_contract_test.py'
       - 'tests/codabench_multi_test.py'
+      - 'tests/codabench_privacy_test.py'
       - 'test_plans/codabench*_pilot.json'
       - 'test_plans/codabench_pilot.json'
       - '.github/workflows/codabench-pilot-validation.yml'
