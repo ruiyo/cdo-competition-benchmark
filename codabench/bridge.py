@@ -340,12 +340,15 @@ def main():
     if a.dataset_mode=='hidden-private':
         require(a.allowed_uid is not None and a.allowed_gid is not None,
                 'Hidden Bridge mode requires approved ingestion UID and GID')
+    if a.allowed_uid is not None or a.allowed_gid is not None:
+        require(a.allowed_uid is not None and a.allowed_gid is not None,
+                'Credential-bound Bridge requires both approved UID and GID')
         validate_endpoint_directory(a.socket.parent,a.allowed_uid,a.allowed_gid)
     evaluator=Evaluation(a)
     jobs=JobManager(evaluator,a.job_store_dir,a.max_concurrent_jobs)
     try:
         with ThreadingUnixStreamServer(str(a.socket),Handler) as server:
-            if a.dataset_mode=='hidden-private':
+            if a.allowed_uid is not None:
                 # Do not assume the service's primary group is the ingestion group.
                 os.chown(a.socket,-1,a.allowed_gid)
             os.chmod(a.socket,0o660)
