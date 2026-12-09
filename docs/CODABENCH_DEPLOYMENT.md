@@ -251,8 +251,11 @@ The organizer chose to prioritize actual automatic optimization before productio
 
 The Bridge now uses a two-frame request (metadata plus submission bytes). It
 validates a timestamped one-time nonce, policy digest, payload digest/length,
-and a deterministic job ID. Successful signed receipts are cached in an
-owner-only job store so an identical retry does not rerun the optimizer.
+and a deterministic job ID derived from the policy and submission digests.
+Nonces are retained in an owner-only replay cache across Bridge restarts, and
+successful signed receipts are cached in the same job store so an identical
+retry does not rerun the optimizer; identical code under the same policy is
+therefore the same evaluation, not a new stochastic trial.
 Linux `SO_PEERCRED` UID/GID checks are required in hidden-private mode. The
 Bridge uses a threaded Unix server so an administrator cancellation request
 can be processed while an evaluation is active; the default evaluation

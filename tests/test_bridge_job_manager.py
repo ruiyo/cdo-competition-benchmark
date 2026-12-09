@@ -88,6 +88,7 @@ def main():
 
         # A fresh manager after restart can return the private on-disk cache.
         restarted=JobManager(evaluator,store,max_concurrent_jobs=1)
+        rejects(lambda:restarted.evaluate_request(retry,payload))
         restart_retry=make_bridge_request('evaluate',evaluator.policy,payload)
         assert restarted.evaluate_request(restart_retry,payload)==result1
         assert evaluator.calls==1

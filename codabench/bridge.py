@@ -100,7 +100,46 @@ class JobManager:
         self.lock=threading.RLock()
         self.active={}
         self.nonces={}
+        self._load_nonces()
         self.semaphore=threading.BoundedSemaphore(max_concurrent_jobs)
+
+    def _atomic_private_write(self,path,data):
+        path=Path(path)
+        temp=self.store_dir/('.'+path.name+'.'+uuid.uuid4().hex+'.tmp')
+        fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        try:
+            with os.fdopen(fd,'wb') as stream:
+                stream.write(data);stream.flush();os.fsync(stream.fileno())
+            os.replace(temp,path)
+            os.chmod(path,0o600)
+        finally:
+            try: temp.unlink(missing_ok=True)
+            except OSError: pass
+
+    def _load_nonces(self):
+        path=self.store_dir/'nonce-cache.json'
+        if not path.exists():
+            return
+        require(not path.is_symlink() and path.is_file() and
+                stat.S_IMODE(path.stat().st_mode)&0o077==0,
+                'Bridge nonce cache must be an owner-only regular file')
+        cached=read_json(path,limit=8*1024*1024)
+        require(isinstance(cached,dict) and set(cached)=={'schema','nonces'} and
+                cached['schema']=='cdo.bridge.nonce-cache.v1' and
+                isinstance(cached['nonces'],dict),'Invalid Bridge nonce cache')
+        now=int(time.time())
+        for nonce,stamp in cached['nonces'].items():
+            require(isinstance(nonce,str) and re.fullmatch(r'[a-f0-9]{64}',nonce) is not None and
+                    type(stamp) is int and stamp<=now+300,
+                    'Invalid persisted Bridge nonce')
+            if now-stamp<=600:
+                self.nonces[nonce]=stamp
+
+    def _persist_nonces(self):
+        require(len(self.nonces)<=50000,'Bridge nonce cache capacity reached')
+        data=canonical({'schema':'cdo.bridge.nonce-cache.v1','nonces':self.nonces})
+        require(len(data)<=8*1024*1024,'Bridge nonce cache too large')
+        self._atomic_private_write(self.store_dir/'nonce-cache.json',data)
 
     def _accept_nonce(self,nonce,issued_at):
         now=int(time.time())
@@ -113,7 +152,9 @@ class JobManager:
             for key in stale:
                 self.nonces.pop(key,None)
             require(nonce not in self.nonces,'Bridge request replay detected')
+            require(len(self.nonces)<50000,'Bridge nonce cache capacity reached')
             self.nonces[nonce]=now
+            self._persist_nonces()
 
     def _validate_metadata(self,metadata,action):
         fields={'schema','action','job_id','nonce','issued_at','policy_sha256',
@@ -138,8 +179,9 @@ class JobManager:
         path=self._cache_path(job_id)
         if not path.exists():
             return None
-        require(not path.is_symlink() and path.is_file(),
-                'Bridge idempotency cache entry must be a regular file')
+        require(not path.is_symlink() and path.is_file() and
+                stat.S_IMODE(path.stat().st_mode)&0o077==0,
+                'Bridge idempotency cache entry must be an owner-only regular file')
         cached=read_json(path)
         require(isinstance(cached,dict) and set(cached)=={
             'schema','job_id','payload_sha256','evaluation'},
@@ -154,16 +196,7 @@ class JobManager:
                         'payload_sha256':payload_sha256,'evaluation':evaluation})
         require(len(data)<=MAX_RECEIPT,'Bridge idempotency cache entry too large')
         path=self._cache_path(job_id)
-        temp=self.store_dir/('.'+job_id+'.'+uuid.uuid4().hex+'.tmp')
-        fd=os.open(temp,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-        try:
-            with os.fdopen(fd,'wb') as stream:
-                stream.write(data);stream.flush();os.fsync(stream.fileno())
-            os.replace(temp,path)
-            os.chmod(path,0o600)
-        finally:
-            try: temp.unlink(missing_ok=True)
-            except OSError: pass
+        self._atomic_private_write(path,data)
 
     def evaluate_request(self,metadata,payload):
         job_id,payload_sha256=self._validate_metadata(metadata,'evaluate')
