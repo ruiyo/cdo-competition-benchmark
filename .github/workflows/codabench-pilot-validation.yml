@@ -8,6 +8,7 @@ on:
       - 'docker/codabench-adapter.Dockerfile'
       - 'docker/agent-python.Dockerfile'
       - 'docker/agent-cpp.Dockerfile'
+      - 'tests/rpc_protocol_test.py'
       - 'tests/test_dual_bundle.py'
       - 'test_plans/codabench_validation_full.json'
       - 'tools/rpc_competition.py'
