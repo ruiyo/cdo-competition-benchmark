@@ -318,7 +318,8 @@ def validate_receipt(envelope,policy,key):
                 'Invalid consensus stop round')
         if reason=='consensus':
             require(error is not None and error<=policy['consensus_tolerance']
-                    and stable>=policy['consensus_stable_window'] and stop_round is not None,
+                    and stable>=policy['consensus_stable_window'] and stop_round is not None
+                    and stop_round>=policy['consensus_stable_window'],
                     'Consensus termination threshold not demonstrated')
         else:
             require(min(f)>=policy['max_fes_per_node'] and stable<policy['consensus_stable_window']

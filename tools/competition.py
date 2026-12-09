@@ -107,7 +107,8 @@ def evaluate(dataset, plan, case, seed, record, solutions):
             require(record.get('consensus_error') is not None and
                     record['consensus_error']<=plan['consensus_tolerance'] and
                     record.get('consensus_stable_checks',0)>=plan['consensus_stable_window'] and
-                    type(record.get('consensus_stop_round')) is int,
+                    type(record.get('consensus_stop_round')) is int and
+                    record['consensus_stop_round']>=plan['consensus_stable_window'],
                     'Invalid consensus termination evidence')
         else:
             require(reason=='budget' and
