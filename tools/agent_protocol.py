@@ -239,7 +239,12 @@ class Session:
             self.profile['oracle_compute_seconds']+=time.perf_counter()-start
             require(isinstance(values,(list,tuple)) and len(values)==len(points),
                     'Local oracle returned an invalid value count')
-            require(all(type(v) in (int,float) and math.isfinite(v) for v in values),
+            # NumPy scalar floats/integers are valid oracle outputs too.
+            # The public NumPy oracle returns np.float64 values; rejecting them
+            # by exact type breaks the native and isolated protocol paths.
+            require(all(isinstance(v,(int,float,np.integer,np.floating)) and
+                        not isinstance(v,(bool,np.bool_)) and math.isfinite(float(v))
+                        for v in values),
                     'Local oracle returned a non-finite or non-numeric value')
             values=[float(v) for v in values]
             self.fes[i]+=len(values)

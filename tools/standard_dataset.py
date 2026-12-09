@@ -7,6 +7,7 @@ repository and outside every participant container.
 from __future__ import annotations
 import importlib.util
 import math
+import numbers
 import re
 import stat
 import sys
@@ -87,8 +88,8 @@ def validate_local_oracle(oracle, info):
             'Local oracle dimensions disagree with dataset metadata')
     bounds=getattr(oracle,'bounds',None)
     require(isinstance(bounds,(tuple,list)) and len(bounds)==2 and
-            all(type(v) in (int,float) for v in bounds) and
-            math.isfinite(bounds[0]) and math.isfinite(bounds[1]) and
+            all(isinstance(v,numbers.Real) and not isinstance(v,bool) for v in bounds) and
+            math.isfinite(float(bounds[0])) and math.isfinite(float(bounds[1])) and
             bounds[0]<bounds[1] and
             math.isclose(float(bounds[0]),float(info['lower_bound']),rel_tol=0,abs_tol=1e-12) and
             math.isclose(float(bounds[1]),float(info['upper_bound']),rel_tol=0,abs_tol=1e-12),
@@ -103,7 +104,7 @@ def validate_local_oracle(oracle, info):
         clean={}
         for j,w in row.items():
             require(type(j) is int and 0<=j<n and j!=i and
-                    type(w) in (int,float) and math.isfinite(w) and w>0,
+                    isinstance(w,numbers.Real) and not isinstance(w,bool) and math.isfinite(float(w)) and w>0,
                     'Invalid local neighbor metadata')
             clean[j]=float(w)
         neighbor_sum=math.fsum(clean.values())
