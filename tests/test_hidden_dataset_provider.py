@@ -132,14 +132,21 @@ def main():
         assert private_validation['status']=='pass'
         assert private_validation['case_count']==1 and private_validation['paired_runs']==1
         assert private_validation['public_catalog_opaque'] is True
-        bundle_plan={**plan,'seeds':[987654321]}
+        bundle_cases=[f'private_case_{i:02d}' for i in range(12)]
+        bundle_nodes={case:(20,40,81)[i%3] for i,case in enumerate(bundle_cases)}
+        bundle_plan={'schema':'cdo.test-plan.v1','dataset':ds.identity,
+                     'cases':bundle_cases,'seeds':[987654321,987654322],
+                     'max_fes_per_node':2000,'termination':'budget','timeout_seconds':240}
         bundle_plan_path=data_dir/'bundle_plan.json'
         bundle_plan_path.write_text(json.dumps(bundle_plan),encoding='utf-8')
         bundle_plan_path.chmod(0o600)
+        bundle_nodes_path=data_dir/'bundle_nodes.json'
+        bundle_nodes_path.write_text(json.dumps(bundle_nodes),encoding='utf-8')
+        bundle_nodes_path.chmod(0o600)
         hidden_policy_path=root/'hidden-policy.json'
         hidden_bundle=build_public_bundle(root/'hidden-bundle',root/'public-key.pem',
             'cdo-codabench-adapter:0.7','2026-12-03 00:00:00',profile='hidden',
-            policy_output=hidden_policy_path,plan_path=bundle_plan_path,nodes_json=nodes_path)
+            policy_output=hidden_policy_path,plan_path=bundle_plan_path,nodes_json=bundle_nodes_path)
         assert hidden_policy_path.is_file() and hidden_policy_path.stat().st_mode&0o077==0
         subprocess.run([sys.executable,str(ROOT/'tests/codabench_privacy_test.py'),
                         '--bundle-dir',str(root/'hidden-bundle')],check=True)
@@ -148,8 +155,10 @@ def main():
             assert not config['make_programs_available'] and not config['make_input_data_available']
             assert config['phases'][0]['hide_output'] and config['phases'][0]['hide_prediction_output']
             assert config['phases'][0]['hide_score_output'] and config['leaderboards'][0]['hidden']
-            assert 'HIDDEN_FUNCTION_01' not in z.read('competition.yaml').decode()
-            assert 'HIDDEN_FUNCTION_01' not in z.read('pages/overview.md').decode()
+            assert config['phases'][0]['execution_time_limit']==7200
+            assert len(config['leaderboards'][0]['columns'])==48
+            assert 'private_case_00' not in z.read('competition.yaml').decode()
+            assert 'private_case_00' not in z.read('pages/overview.md').decode()
             assert '987654321' not in z.read('competition.yaml').decode()
             assert '987654321' not in z.read('pages/overview.md').decode()
             for name in z.namelist():
@@ -164,7 +173,10 @@ def main():
                         assert '0.37' not in visible
                         assert 'secret_seed.txt' not in visible
             with zipfile.ZipFile(io.BytesIO(z.read('scoring.zip'))) as scoring:
-                assert 'HIDDEN_FUNCTION_01' in scoring.read('policy.json').decode()
+                private_policy=scoring.read('policy.json').decode()
+                assert 'private_case_00' in private_policy
+                assert '987654321' in private_policy
+                assert 'nodes_by_case' in private_policy
         key_path=private_key
         bridge_args=argparse.Namespace(dataset_mode='hidden-private',private_data_dir=data_dir,
             private_provider_dir=provider_dir,plan=plan_path,work=work,key=key_path)
