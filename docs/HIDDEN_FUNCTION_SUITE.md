@@ -195,3 +195,14 @@ unwraps the outer archive before deriving the job identity, matching ingestion.
 The actual hidden test pack, checkpoints and detailed results must never be
 uploaded to public GitHub Actions artifacts. Production Worker approval and
 platform cancellation integration remain required.
+
+### Fixed-consensus quality diagnostic
+
+The baseline study also evaluates the same constant feasible decision (zero
+clipped to the domain) at every node using the organizer's independent scorer.
+It records per-case references privately, paired improvements and the median
+of a symmetric scaled fitness difference, and flags runs within a provisional
+1e-5 scale of that reference. This is a diagnostic for apparent consensus
+without meaningful optimization, not an optimum or a submitted run, and does
+not change the candidate ordering or cause automatic disqualification.
+The reference values are never added to participant-facing scoring outputs.

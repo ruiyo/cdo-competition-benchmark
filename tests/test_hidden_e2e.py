@@ -115,6 +115,10 @@ def main():
         assert result['official_ranking_defined'] is False
         assert len(result['candidate_calibration']['sensitivity'])==6
         assert result['candidate_calibration']['budget_fairness_review_required'] is True
+        for alg in result['per_algorithm'].values():
+            diag=alg['fixed_consensus_diagnostic']
+            assert diag['better_runs']+diag['equal_runs']+diag['worse_runs']==4
+            assert -2<=diag['median_symmetric_scaled_gain']<=2
         assert len(list((r/'baseline-checkpoints').glob('*.json')))==2
         subprocess.run(args+['--output',str(r/'baselines-retry.json')],check=True,timeout=90)
         assert read_json(r/'baselines-retry.json',limit=8*1024*1024)==result

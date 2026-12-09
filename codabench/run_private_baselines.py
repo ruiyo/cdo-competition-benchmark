@@ -13,6 +13,8 @@ import sys
 import statistics
 import subprocess
 import stat
+import math
+import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
@@ -133,13 +135,25 @@ def main():
     require(all(checkpoint!=p and p not in checkpoint.parents and checkpoint not in p.parents
                 for p in (provider_dir,data_dir)), 'Checkpoint storage must be separate from private inputs')
     studies=[]
+    # Organizer-only diagnostic, not a participant evaluation or optimum.
+    fixed_reference={}
+    for case in evaluator.plan['cases']:
+        info=dataset.case_info(case)
+        zero=float(np.clip(0.0,info['lower_bound'],info['upper_bound']))
+        vectors=np.full((info['nodes'],info['dimension']),zero,dtype=float)
+        metrics=dataset.score_solutions(case,vectors)
+        require(math.isfinite(float(metrics['fitness'])) and
+                abs(float(metrics['disagreement']))<=1e-12,
+                'Invalid fixed-consensus diagnostic')
+        fixed_reference[case]=float(metrics['fitness'])
     per_algorithm={}
     per_case={}
     for display_name,submission_dir in a.algorithm:
         manifest=json.loads((submission_dir/'submission.json').read_text(encoding='utf-8'))
         payload=make_inner_submission(submission_dir)
         binding=digest(canonical({'policy':evaluator.policy,'source':digest(payload),
-                                  'provenance':provenance,'verification_key':digest(public_key.read_bytes())}))
+                                  'provenance':provenance,
+        'fixed_consensus_reference_private':fixed_reference,'verification_key':digest(public_key.read_bytes())}))
         receipt_path=checkpoint/(binding+'.json')
         require(not receipt_path.is_symlink(),'Unsafe checkpoint path')
         if receipt_path.exists():
@@ -187,12 +201,21 @@ def main():
                'runs':[{**{k:r[k] for k in ('case','seed','fitness','disagreement','communication_cost_mean','fes_per_node','fes_total','communication_events_total','communicated_population_total')},
                         'fes_overrun_max':max(r['fes_per_node'])-evaluator.plan['max_fes_per_node']} for r in runs]}
         studies.append(validate_study(study))
+        gains=[(fixed_reference[r['case']]-r['fitness'])/
+               max(abs(fixed_reference[r['case']]),abs(r['fitness']),1e-12) for r in runs]
         per_algorithm[display_name]={
             'algorithm_id':manifest['algorithm_id'],
             'submission_sha256':digest(payload),
             'run_count':len(runs),
             'actual_fes_per_node_range':[min(min(r['fes_per_node']) for r in runs),max(max(r['fes_per_node']) for r in runs)],
             'max_relative_fe_overrun':max(max(r['fes_per_node'])/evaluator.plan['max_fes_per_node']-1 for r in runs),
+            'fixed_consensus_diagnostic':{
+                'better_runs':sum(v>0 for v in gains),'equal_runs':sum(v==0 for v in gains),
+                'worse_runs':sum(v<0 for v in gains),
+                'median_symmetric_scaled_gain':statistics.median(gains),
+                'near_fixed_reference_runs':sum(abs(v)<=1e-5 for v in gains),
+                'near_reference_threshold_provisional':1e-5,
+                'interpretation':'Organizer diagnostic only, not an automatic disqualification.'},
             'aggregate_score_keys':sorted(aggregate),
             'family_summary':family_summary,
             'runs':runs,
