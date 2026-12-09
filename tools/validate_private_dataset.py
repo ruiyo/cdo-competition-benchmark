@@ -37,7 +37,7 @@ def load_private_plan(path,dataset):
                 type(cap) is int and 0<=cap<=budget and budget+cap<2**31,
                 'Invalid FE overrun cap')
     cases=plan['cases'];seeds=plan['seeds']
-    require(isinstance(cases,list) and 1<=len(cases)<=12 and
+    require(isinstance(cases,list) and 1<=len(cases)<=32 and
             all(isinstance(c,str) and c for c in cases) and len(set(cases))==len(cases),
             'Invalid private case list')
     for case in cases:
@@ -115,16 +115,17 @@ def validate(provider_dir:Path,data_dir:Path,strict_first_suite=False):
 
     require(len(signatures)==len(plan['cases']),'Not all hidden cases were checked')
     if strict_first_suite:
-        require(len(plan['cases'])==12 and len(plan['seeds'])==2,
-                'First hidden suite must contain 12 cases and two paired seeds')
-        require(sorted(family_counts.values())==[3,3,3,3],
-                'First hidden suite must contain three cases per family')
-        require(node_counts=={20:4,40:4,81:4},
-                'First hidden suite node-count balance mismatch')
+        require(len(plan['cases'])==32 and len(plan['seeds'])==2,
+                'Hidden suite must contain 32 cases and two paired seeds')
+        require(family_counts=={'single_function':12,'hybrid_composition':8,
+                                'heterogeneous':8,'extension':4},
+                'Hidden suite family composition mismatch')
+        require(node_counts=={20:10,40:12,81:10},
+                'Hidden suite node-count distribution mismatch')
         require(all(dataset.case_info(case)['dimension']==100 for case in plan['cases']),
-                'First hidden suite must use 100 dimensions')
+                'Hidden suite must use 100 dimensions')
         require(plan['max_fes_per_node']==2000 and plan['timeout_seconds']==240,
-                'First hidden smoke budget/timeout mismatch')
+                'Hidden suite manifest budget/timeout mismatch')
 
     return {
         'schema':'cdo.private-dataset-validation.v1',

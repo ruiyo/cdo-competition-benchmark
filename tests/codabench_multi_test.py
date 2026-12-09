@@ -46,6 +46,20 @@ def main():
     assert policy['nodes_by_case']=={'F1':20,'F9':40,'F17':81,'F25':40}
     assert len(ordered_pairs(policy))==8 and wait_seconds(policy)==1020
     assert len(score_columns(policy))==16
+    # The private evaluator must accept the 28-case core hidden ranking plan
+    # while keeping all case IDs opaque to the public leaderboard labels.
+    hidden_cases=[f'qhidden{i:02d}' for i in range(28)]
+    hidden_plan={'schema':'cdo.test-plan.v1',
+                 'dataset':{'id':'cdo-hidden-dcbo-2026','version':'hidden-v2'},
+                 'cases':hidden_cases,'seeds':[101,202],
+                 'max_fes_per_node':2000,'termination':'budget','timeout_seconds':240}
+    hidden_nodes={case:20 for case in hidden_cases}
+    hidden_policy=make_policy(hidden_plan,hidden_nodes,hidden=True)
+    assert len(ordered_pairs(hidden_policy))==56
+    assert len(score_columns(hidden_policy))==112
+    assert all('qhidden' not in title+key for title,key,_ in score_columns(hidden_policy))
+    rejects(lambda:make_policy({**hidden_plan,'cases':hidden_cases+['qhidden28']*5},
+                              {**hidden_nodes,'qhidden28':20},hidden=True))
     manifest={'algorithm_id':'test','language':'python'}
     summary={'status':'pass','dataset':policy['dataset'],'backend':'docker','transport':'binary','channel':'unix',
              'algorithm_id':'test','language':'python','passed_runs':8,'total_runs':8}
