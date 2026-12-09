@@ -23,7 +23,7 @@ sys.path.insert(0,str(ROOT/'codabench'))
 import bridge
 from standard_dataset import load_private_dataset,validate_provider
 import rpc_competition
-from multi_policy import make_policy,validate_policy,score_columns,aggregate
+from multi_policy import make_policy,validate_policy,score_columns,aggregate,validate_evaluation
 from build_bundle import build as build_public_bundle
 
 PROVIDER="""from pathlib import Path
@@ -95,6 +95,7 @@ def main():
         # A public bundle must not contain the private provider, plan or secret sentinel.
         key=root/'public-key.pem';private_key=root/'private-key.pem'
         subprocess.run(['openssl','genpkey','-algorithm','Ed25519','-out',str(private_key)],check=True)
+        private_key.chmod(0o600)
         subprocess.run(['openssl','pkey','-in',str(private_key),'-pubout','-out',str(key)],check=True)
         bundle=build_public_bundle(root/'public-bundle',key,'cdo-codabench-adapter:0.7',
                                    '2026-12-03 00:00:00')
@@ -159,15 +160,29 @@ def main():
                         assert 'secret_seed.txt' not in visible
             with zipfile.ZipFile(io.BytesIO(z.read('scoring.zip'))) as scoring:
                 assert 'HIDDEN_FUNCTION_01' in scoring.read('policy.json').decode()
-        key_path=root/'private-key.pem';key_path.write_text('synthetic-test-key',encoding='ascii');key_path.chmod(0o600)
+        key_path=private_key
         bridge_args=argparse.Namespace(dataset_mode='hidden-private',private_data_dir=data_dir,
-            private_provider_dir=provider_dir,plan=plan_path,work=root/'bridge-work',key=key_path)
-        def fake_run(cmd,**kwargs):
-            return SimpleNamespace(stdout=b'ED25519' if cmd[0]=='openssl' else b'',returncode=0)
-        with patch('subprocess.run',side_effect=fake_run):
+            private_provider_dir=provider_dir,plan=plan_path,work=work,key=key_path)
+        if os.environ.get('CDO_HIDDEN_TEST_BACKEND','process')=='docker':
             bridge_evaluation=bridge.Evaluation(bridge_args)
-        assert bridge_evaluation.dataset.identity==ds.identity
-        assert bridge_evaluation.policy['nodes']==4
+            assert bridge_evaluation.dataset.identity==ds.identity
+            inner=io.BytesIO()
+            with zipfile.ZipFile(inner,'w',compression=zipfile.ZIP_DEFLATED) as z:
+                submission_root=ROOT/'examples/rpc_neighbor_search'
+                for source in sorted(submission_root.rglob('*')):
+                    if source.is_file():
+                        z.write(source,source.relative_to(submission_root).as_posix())
+            envelope=bridge_evaluation.evaluate(inner.getvalue())
+            metrics=validate_evaluation(envelope,bridge_evaluation.policy,key)
+            assert metrics['fes_total']==16 and envelope['receipt']['dataset']==ds.identity
+            print('HIDDEN_DATASET_BRIDGE_PASS: private provider, Unix-socket Docker agents, signed hidden receipt')
+        else:
+            def fake_run(cmd,**kwargs):
+                return SimpleNamespace(stdout=b'ED25519' if cmd[0]=='openssl' else b'',returncode=0)
+            with patch('subprocess.run',side_effect=fake_run):
+                bridge_evaluation=bridge.Evaluation(bridge_args)
+            assert bridge_evaluation.dataset.identity==ds.identity
+            assert bridge_evaluation.policy['nodes']==4
         out=root/'private-report'
         backend=os.environ.get('CDO_HIDDEN_TEST_BACKEND','process')
         args=argparse.Namespace(work=work,submission=ROOT/'examples/rpc_neighbor_search',
