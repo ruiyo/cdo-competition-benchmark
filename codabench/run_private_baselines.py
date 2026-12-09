@@ -24,8 +24,9 @@ from build_bundle import make_inner_submission
 from multi_policy import validate_evaluation
 from contract import digest,canonical,read_json,MAX_RECEIPT
 from rpc_competition import IMAGES
-from ranking_core import validate_study,build_reference,policy,rank,paired_diagnostics
+from ranking_core import validate_study,build_reference,policy,rank as rank_studies,paired_diagnostics
 from standard_dataset import load_private_dataset
+from hidden_ranking import quality_reference,quality_rank
 
 
 def require(ok,message):
@@ -93,6 +94,7 @@ def main():
     p.add_argument('--private-key',type=Path,required=True)
     p.add_argument('--public-key',type=Path,required=True)
     p.add_argument('--work',type=Path,default=ROOT/'work')
+    p.add_argument('--plan',type=Path,help='Alternative organizer-only plan inside the private data directory')
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--checkpoint-dir',type=Path,help='Owner-only directory for verified complete baseline receipts')
     p.add_argument('--calibrate',action='store_true',help='Generate candidate-only frozen baseline scales and sensitivity rankings')
@@ -124,7 +126,7 @@ def main():
 
     dataset=load_private_dataset(provider_dir,data_dir)
     args=argparse.Namespace(dataset_mode='hidden-private',private_provider_dir=provider_arg,
-        private_data_dir=data_arg,plan=data_dir/'test_plan.json',work=Path(a.work).resolve(),
+        private_data_dir=data_arg,plan=a.plan or data_dir/'test_plan.json',work=Path(a.work).resolve(),
         key=private_key)
     evaluator=Evaluation(args)
     require(evaluator.plan['termination']=='budget','Baseline study requires budget mode')
@@ -134,6 +136,8 @@ def main():
     checkpoint=private_directory(a.checkpoint_dir or output.parent/(output.stem+'-receipts'))
     require(all(checkpoint!=p and p not in checkpoint.parents and checkpoint not in p.parents
                 for p in (provider_dir,data_dir)), 'Checkpoint storage must be separate from private inputs')
+    require(all(output!=p and p not in output.parents for p in (provider_dir,data_dir,checkpoint)),
+            'Report must be separate from private inputs and checkpoints')
     studies=[]
     # Organizer-only diagnostic, not a participant evaluation or optimum.
     fixed_reference={}
@@ -152,8 +156,8 @@ def main():
         manifest=json.loads((submission_dir/'submission.json').read_text(encoding='utf-8'))
         payload=make_inner_submission(submission_dir)
         binding=digest(canonical({'policy':evaluator.policy,'source':digest(payload),
-                                  'provenance':provenance,
-        'fixed_consensus_reference_private':fixed_reference,'verification_key':digest(public_key.read_bytes())}))
+                                  'provenance':provenance,'fixed_consensus_reference_private':fixed_reference,
+                                  'verification_key':digest(public_key.read_bytes())}))
         receipt_path=checkpoint/(binding+'.json')
         require(not receipt_path.is_symlink(),'Unsafe checkpoint path')
         if receipt_path.exists():
@@ -225,17 +229,18 @@ def main():
     for (case,seed),items in sorted(per_case.items()):
         ordered=sorted(items,key=lambda x:(x['fitness'],x['algorithm']))
         best=ordered[0]['fitness']
-        last=None;rank=0
+        last=None;case_rank=0
         for index,item in enumerate(ordered,1):
             if last is None or item['fitness']!=last:
-                rank=index;last=item['fitness']
+                case_rank=index;last=item['fitness']
             comparisons.append({'case':case,'seed':seed,'algorithm':item['algorithm'],
-                                'rank_within_case_seed':rank,
+                                'rank_within_case_seed':case_rank,
                                 'fitness_difference_to_best':item['fitness']-best})
     report={
         'schema':'cdo.hidden-baseline-comparison.v1',
         'dataset':dataset.identity,
         'provenance':provenance,
+        'fixed_consensus_reference_private':fixed_reference,
         'policy':evaluator.policy,
         'policy_sha256':digest(canonical(evaluator.policy)),
         'algorithm_count':len(per_algorithm),
@@ -250,9 +255,14 @@ def main():
     require(len({s['algorithm_id'] for s in studies})==len(studies),'Duplicate algorithm identities')
     if a.calibrate:
         reference=build_reference(studies)
+        quality_ref=quality_reference(studies,fixed_reference)
         report['candidate_calibration']={'reference':reference,
-            'sensitivity':[rank(studies,reference,policy(t,w)) for t in (1e-3,1e-5,1e-7) for w in (.8,.95)],
+            'sensitivity':[rank_studies(studies,reference,policy(t,w)) for t in (1e-3,1e-5,1e-7) for w in (.8,.95)],
             'paired_diagnostics':paired_diagnostics(studies),'official_ranking_defined':False,
+            'quality_reference':quality_ref,
+            'joint_quality_sensitivity':[quality_rank(studies,quality_ref,t,w,g)
+                                         for t in (1e-3,1e-5,1e-7) for w in (.8,.95)
+                                         for g in (.001,.01)],
             'budget_fairness_review_required':any(a['max_relative_fe_overrun']>.01 for a in per_algorithm.values()),
             'budget_review_threshold_provisional':.01}
     report['official_ranking_defined']=False

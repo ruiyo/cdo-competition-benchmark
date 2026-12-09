@@ -96,10 +96,15 @@ class LegacyLocalOracle:
         return values.tolist()
 
 class Session:
-    def __init__(self, oracle, seed, budget, termination):
+    def __init__(self, oracle, seed, budget, termination, max_fes_overrun=None):
         self.oracle = oracle
         self.n, self.d = oracle.n, oracle.d
         self.seed, self.budget, self.termination = seed, budget, termination
+        require(max_fes_overrun is None or
+                (termination=='budget' and type(max_fes_overrun) is int and
+                 0<=max_fes_overrun<=budget and budget+max_fes_overrun<=MAX_FES_COUNTER),
+                'Invalid FE overrun cap')
+        self.fe_cap=None if max_fes_overrun is None else budget+max_fes_overrun
         self.weights = [oracle.neighbor_weights(i) for i in range(self.n)]
         self.neighbors = [tuple(w) for w in self.weights]
         self.fes = [0]*self.n
@@ -234,6 +239,9 @@ class Session:
             p=r['points']
             points=population_array(p,self.d,self.oracle.bounds)
             require(self.fes[i]+len(points)<=MAX_FES_COUNTER,'FE counter overflow')
+            # Reject the entire oversized request before calling the oracle.
+            require(self.fe_cap is None or self.fes[i]+len(points)<=self.fe_cap,
+                    'FE overrun cap exceeded')
             start=time.perf_counter()
             values=self.oracle.evaluate(i,points)
             self.profile['oracle_compute_seconds']+=time.perf_counter()-start

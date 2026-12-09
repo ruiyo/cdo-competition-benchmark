@@ -75,6 +75,11 @@ def load_plan(path, dataset):
     require(all(type(x) is int and 0<=x<2**64 for x in p['seeds']) and len(set(p['seeds']))==len(p['seeds']),'Invalid or duplicate seeds')
     require(type(p.get('max_fes_per_node')) is int and 0<p['max_fes_per_node']<2**31, 'Invalid FE budget')
     require(p.get('termination') in ('natural','budget'), 'Invalid termination policy')
+    if 'max_fes_overrun_per_node' in p:
+        cap=p['max_fes_overrun_per_node']
+        require(p['termination']=='budget' and type(cap) is int and
+                0<=cap<=p['max_fes_per_node'] and p['max_fes_per_node']+cap<2**31,
+                'Invalid FE overrun cap')
     require(type(p.get('timeout_seconds')) is int and p['timeout_seconds']>0,'Invalid timeout')
     return p
 
@@ -86,6 +91,9 @@ def evaluate(dataset, plan, case, seed, record, solutions):
     if plan['termination']=='budget':
         require(all(f>=plan['max_fes_per_node'] for f in record['fes_per_node']),
                 'Budget-only run stopped before reaching budget')
+    if 'max_fes_overrun_per_node' in plan:
+        require(max(record['fes_per_node'])<=plan['max_fes_per_node']+plan['max_fes_overrun_per_node'],
+                'FE overrun cap exceeded')
     metrics = dataset.score_solutions(case,np.loadtxt(solutions,delimiter=',',ndmin=2))
     return {'schema':REPORT_SCHEMA,'dataset':dataset.identity,'case':case,'seed':seed,
             'status':'pass', 'solutions_sha256':digest, 'metrics':metrics,
@@ -101,6 +109,8 @@ def evaluate(dataset, plan, case, seed, record, solutions):
 
 def test_submission(args, dataset):
     p = load_plan(args.plan,dataset)
+    require('max_fes_overrun_per_node' not in p,
+            'Capped budgets require the isolated RPC evaluator, not the native harness')
     out = args.output.resolve()
     require(not out.exists() or (out.is_dir() and not any(out.iterdir())), 'Use a new empty report directory')
     out.mkdir(parents=True,exist_ok=True)

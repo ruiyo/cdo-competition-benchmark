@@ -49,7 +49,8 @@ def main():
         cases=['HIDDEN_FUNCTION_01','HIDDEN_FUNCTION_02']
         seeds=[987654321,987654322]
         plan={'schema':'cdo.test-plan.v1','dataset':{'id':'cdo-hidden-smoke','version':'private-test-1'},
-              'cases':cases,'seeds':seeds,'max_fes_per_node':4,'termination':'budget','timeout_seconds':45}
+              'cases':cases,'seeds':seeds,'max_fes_per_node':4,'termination':'budget','timeout_seconds':45,
+              'max_fes_overrun_per_node':0}
         private(data/'test_plan.json',canonical(plan))
         private(data/'nodes.json',canonical({c:4 for c in cases}))
         key=r/'private.pem';pub=r/'public.pem'
@@ -101,12 +102,17 @@ def main():
                 assert 'ALREADY_COMPLETED True' in result and 'JOB_FOUND True' in result
             finally:
                 server.shutdown();thread.join(timeout=5)
+        # The capped hidden round above must finish at exactly the FE threshold.
+        # The existing fixed-iteration baseline ports require the soft-budget
+        # compatibility plan at this deliberately tiny synthetic threshold.
+        soft_plan={k:v for k,v in plan.items() if k!='max_fes_overrun_per_node'}
+        private(data/'baseline_plan.json',canonical(soft_plan))
         # Exercise the actual designated SDK baseline packages, not fake scores.
         # Tiny synthetic budgets intentionally allow overshoots; this is a pipeline test.
         args=[sys.executable,str(ROOT/'codabench/run_private_baselines.py'),
               '--provider-dir',str(provider),'--data-dir',str(data),
               '--private-key',str(key),'--public-key',str(pub),
-              '--work',str(work),'--checkpoint-dir',str(r/'baseline-checkpoints'),
+              '--work',str(work),'--plan',str(data/'baseline_plan.json'),'--checkpoint-dir',str(r/'baseline-checkpoints'),
               '--algorithm','CCSA-DES='+str(ROOT/'baselines/ccsa_des_sdk'),
               '--algorithm','MASOIE='+str(ROOT/'work/submissions/masoie_sdk'),'--calibrate']
         subprocess.run(args+['--output',str(r/'baselines.json')],check=True,timeout=480)
@@ -114,6 +120,8 @@ def main():
         assert result['paired_runs_per_algorithm']==4 and result['algorithm_count']==2
         assert result['official_ranking_defined'] is False
         assert len(result['candidate_calibration']['sensitivity'])==6
+        assert len(result['candidate_calibration']['joint_quality_sensitivity'])==12
+        assert set(result['fixed_consensus_reference_private'])==set(cases)
         assert result['candidate_calibration']['budget_fairness_review_required'] is True
         for alg in result['per_algorithm'].values():
             diag=alg['fixed_consensus_diagnostic']

@@ -17,7 +17,7 @@ RUNTIME={'backend':'docker','transport':'binary','channel':'unix'}
 ROW_FIELDS={'case','seed','fes_per_node','communication_events_total','communicated_population_total','communication_audit','metrics'}
 
 def make_policy(plan,actual_nodes=None):
-    require(isinstance(plan,dict) and set(plan)==PLAN_FIELDS and plan['schema']=='cdo.test-plan.v1',
+    require(isinstance(plan,dict) and set(plan) in (PLAN_FIELDS,PLAN_FIELDS|{'max_fes_overrun_per_node'}) and plan['schema']=='cdo.test-plan.v1',
             'Invalid test plan')
     dataset=plan['dataset']
     require(isinstance(dataset,dict) and set(dataset)=={'id','version'} and
@@ -37,6 +37,11 @@ def make_policy(plan,actual_nodes=None):
     budget_limit=3000000 if hidden else 10000
     require(type(plan['max_fes_per_node']) is int and 0<plan['max_fes_per_node']<=budget_limit and
             plan['termination'] in ('budget','natural'),'Invalid FE budget or termination')
+    if 'max_fes_overrun_per_node' in plan:
+        cap=plan['max_fes_overrun_per_node']
+        require(plan['termination']=='budget' and type(cap) is int and
+                0<=cap<=plan['max_fes_per_node'] and plan['max_fes_per_node']+cap<2**31,
+                'Invalid FE overrun cap')
     if actual_nodes is None:
         require(not hidden and all(c in CASE_NODES for c in cases),
                 'Private hidden node counts must come from the trusted dataset provider')
@@ -59,6 +64,8 @@ def make_policy(plan,actual_nodes=None):
 def validate_policy(policy):
     require(isinstance(policy,dict) and PLAN_FIELDS<=set(policy),'Invalid policy')
     plan={k:policy[k] for k in PLAN_FIELDS}
+    if 'max_fes_overrun_per_node' in policy:
+        plan['max_fes_overrun_per_node']=policy['max_fes_overrun_per_node']
     if 'nodes_by_case' in policy:
         actual_nodes=policy['nodes_by_case']
     else:
@@ -108,6 +115,9 @@ def check_row(row,policy):
             'Invalid per-node FE counts')
     if policy['termination']=='budget':
         require(min(f)>=policy['max_fes_per_node'],'Budget not reached')
+    if 'max_fes_overrun_per_node' in policy:
+        require(max(f)<=policy['max_fes_per_node']+policy['max_fes_overrun_per_node'],
+                'FE overrun cap exceeded')
     m=row['metrics']
     require(isinstance(m,dict) and set(m)==set(METRICS),'Invalid metric fields')
     require(all(type(v) in (int,float) and math.isfinite(v) for v in m.values()),'Non-finite metric')

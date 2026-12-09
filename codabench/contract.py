@@ -304,6 +304,9 @@ def validate_receipt(envelope,policy,key):
     require(isinstance(f,list) and len(f)==policy['nodes'] and all(type(x) is int and 0<x<2**31 for x in f),'Invalid evaluation counters')
     if policy['termination']=='budget':
         require(min(f)>=policy['max_fes_per_node'],'Budget not reached')
+    if 'max_fes_overrun_per_node' in policy:
+        require(max(f)<=policy['max_fes_per_node']+policy['max_fes_overrun_per_node'],
+                'FE overrun cap exceeded')
     m=r['metrics']
     require(isinstance(m,dict) and set(m)==set(METRICS),'Invalid score fields')
     require(all(type(v) in (int,float) and math.isfinite(v) for v in m.values()),'Invalid score')

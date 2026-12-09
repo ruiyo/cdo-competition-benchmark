@@ -93,6 +93,11 @@ def build(output,public_key,image,start,queue=None,profile='single',policy_outpu
         plan=json.loads((ROOT/'test_plans'/plan_name).read_text())
         policy=make_policy(plan)
     hidden=profile=='hidden'
+    # Do not build a one-submission phase whose allowed per-case timeouts
+    # exceed the fixed Codabench phase limit. Long scientific studies use
+    # organizer-only alternative plans rather than this pilot bundle.
+    if hidden:
+        require(wait_seconds(policy)<=7200,'Hidden plan exceeds the pilot phase time limit')
     multi='receipt_schema' in policy
     overview=(HERE/'pages/overview.md').read_text()
     if hidden:

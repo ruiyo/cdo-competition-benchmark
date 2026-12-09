@@ -206,3 +206,42 @@ of a symmetric scaled fitness difference, and flags runs within a provisional
 without meaningful optimization, not an optimum or a submitted run, and does
 not change the candidate ordering or cause automatic disqualification.
 The reference values are never added to participant-facing scoring outputs.
+
+## 11. Capped FE policy and quality-aware calibration
+
+An organizer may add the optional integer `max_fes_overrun_per_node` to a
+budget-mode plan. In that mode, the evaluator rejects an entire FE request
+before calling the local oracle if it would exceed B + cap. The independent
+result verifier, single/multi signed receipt validators and ranking-study
+validator also check the bound. Zero means exact budget. The native harness
+rejects capped plans because it cannot enforce the cap before an oracle call.
+Uncapped legacy plans retain the old soft-budget semantics; they are not
+suitable for formal competition fairness without an explicit approved cap.
+The allowed interval and cap must be communicated in competition rules.
+Existing agents must choose batch sizes/iteration schedules that fit the cap;
+there is no silent truncation of the requested batch or partial return.
+
+For the existing SDK ports, CCSA-DES uses 172 FEs per iteration; its worst
+complete-round overshoot is 171. MASOIE uses an initial population of 300
+and at most 1,500 FEs per complete round; for budgets above 300 its worst
+overshoot is at most 1,499. A threshold of 150,000 and cap of 1,500 are
+therefore a provisional <=1% compatibility option, not a finalized budget
+or proof of runtime suitability. The original 2,000-FE plan is exploratory.
+Use an alternative owner-only plan within the private data directory and
+pass `--plan /var/lib/cdo-private/alternative-plan.json` to the study runner.
+Use a separate checkpoint directory and fresh report path for each study.
+A hidden pilot bundle is rejected if its worst-case wait allowance exceeds
+its 7,200-second phase limit. Long calibration jobs must be scoped separately.
+
+The old six candidate policies remain for comparison. A separate quality-aware
+reference freezes each case's constant-consensus fitness and the span of the
+fixed reference plus all designated-baseline observations, with a 1e-12
+numerical floor. Normalized gain is (fixed fitness - achieved fitness)/span.
+The additional twelve candidate policies combine the original three consensus
+tolerances, two fitness weights, and two minimum normalized gains (0.001 and
+0.01). They rank by the number of runs jointly satisfying quality and consensus,
+then bounded fitness/communication loss. Objective shifts and positive scale
+changes do not alter normalized gain when the span is non-degenerate and the
+numerical floor is inactive. This is a sensitivity study, not an approved rule:
+zero may be an unusually good point, and thresholds must be calibrated on the
+real hidden suite before use. Private references and scores stay organizer-only.

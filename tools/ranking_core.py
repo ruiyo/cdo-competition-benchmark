@@ -44,6 +44,10 @@ def validate_study(study):
         require(type(e) is int and type(p) is int and e>=0 and p>=0,'Invalid communication counts')
         require(r['communication_cost_mean']==(e+p)/n,'Communication cost mismatch')
         require(r['fes_overrun_max']==max(f)-plan['max_fes_per_node'],'Overshoot mismatch')
+        if 'max_fes_overrun_per_node' in plan:
+            cap=plan['max_fes_overrun_per_node']
+            require(type(cap) is int and 0<=cap<=plan['max_fes_per_node'] and
+                    r['fes_overrun_max']<=cap,'FE overrun cap exceeded')
     return study
 
 def compatible(a,b):

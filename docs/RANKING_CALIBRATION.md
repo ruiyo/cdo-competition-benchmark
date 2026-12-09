@@ -155,3 +155,15 @@ a defensible explicit soft-budget fairness policy, freeze runtime images,
 verify a real Codabench Worker, audit adversarial isolation, and define
 hidden instances and the formal scoring rule. A candidate ranking is
 not a competition result.
+
+## Hidden-track follow-up
+
+The organizer-only hidden baseline runner also evaluates twelve candidate
+quality-aware policies, using frozen per-case gains relative to a common fixed
+feasible decision and baseline fitness span. The primary count is joint
+quality-and-consensus success, not consensus alone. The original six policies
+remain for comparison. None is official. Optional capped plans enforce a
+hard per-node FE bound before the oracle call and during receipt validation.
+The public uncapped calibration remains a compatibility study. See
+[the hidden function suite contract](HIDDEN_FUNCTION_SUITE.md) for the budget
+and scoring sensitivity details.

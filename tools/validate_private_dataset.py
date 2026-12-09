@@ -28,9 +28,14 @@ def require(ok,message):
 def load_private_plan(path,dataset):
     plan=json.loads(Path(path).read_text(encoding='utf-8'))
     expected={'schema','dataset','cases','seeds','max_fes_per_node','termination','timeout_seconds'}
-    require(isinstance(plan,dict) and set(plan)==expected and
+    require(isinstance(plan,dict) and set(plan) in (expected,expected|{'max_fes_overrun_per_node'}) and
             plan['schema']=='cdo.test-plan.v1','Invalid private test plan')
     require(plan['dataset']==dataset.identity,'Private plan dataset/version mismatch')
+    if 'max_fes_overrun_per_node' in plan:
+        cap=plan['max_fes_overrun_per_node'];budget=plan['max_fes_per_node']
+        require(plan['termination']=='budget' and type(budget) is int and
+                type(cap) is int and 0<=cap<=budget and budget+cap<2**31,
+                'Invalid FE overrun cap')
     cases=plan['cases'];seeds=plan['seeds']
     require(isinstance(cases,list) and 1<=len(cases)<=12 and
             all(isinstance(c,str) and c for c in cases) and len(set(cases))==len(cases),
