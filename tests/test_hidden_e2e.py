@@ -114,7 +114,7 @@ def main():
               '--private-key',str(key),'--public-key',str(pub),
               '--work',str(work),'--plan',str(data/'baseline_plan.json'),'--checkpoint-dir',str(r/'baseline-checkpoints'),
               '--algorithm','CCSA-DES='+str(ROOT/'baselines/ccsa_des_sdk'),
-              '--algorithm','MASOIE='+str(ROOT/'work/submissions/masoie_sdk'),'--calibrate']
+              '--algorithm','MASOIE='+str(ROOT/'work/submissions/masoie_sdk'),'--calibrate','--pair-checkpoints']
         subprocess.run(args+['--output',str(r/'baselines.json')],check=True,timeout=480)
         result=read_json(r/'baselines.json',limit=8*1024*1024)
         assert result['paired_runs_per_algorithm']==4 and result['algorithm_count']==2
@@ -127,9 +127,38 @@ def main():
             diag=alg['fixed_consensus_diagnostic']
             assert diag['better_runs']+diag['equal_runs']+diag['worse_runs']==4
             assert -2<=diag['median_symmetric_scaled_gain']<=2
-        assert len(list((r/'baseline-checkpoints').glob('*.json')))==2
+        checkpoint=r/'baseline-checkpoints'
+        assert len(list(checkpoint.glob('*.json')))==2
+        pair_paths=list((checkpoint/'pairs').glob('*.json'))
+        assert len(pair_paths)==8
+        before={p:p.read_bytes() for p in pair_paths}
+        # Remove complete receipts to simulate interruption just before
+        # aggregate publication. The exact signed pairs must be reused.
+        for p in checkpoint.glob('*.json'):
+            p.unlink()
         subprocess.run(args+['--output',str(r/'baselines-retry.json')],check=True,timeout=90)
         assert read_json(r/'baselines-retry.json',limit=8*1024*1024)==result
+        assert all(p.read_bytes()==v for p,v in before.items())
+        # Strict budget regression on actual adapted ordinary submissions.
+        # 317 exercises a full CCSA round and both final partial batches.
+        exact_plan={**plan,'cases':[cases[0]],'seeds':[seeds[0]],
+                    'max_fes_per_node':317,'timeout_seconds':120}
+        private(data/'exact_plan.json',canonical(exact_plan))
+        exact_args=[sys.executable,str(ROOT/'codabench/run_private_baselines.py'),
+              '--provider-dir',str(provider),'--data-dir',str(data),
+              '--private-key',str(key),'--public-key',str(pub),
+              '--work',str(work),'--plan',str(data/'exact_plan.json'),
+              '--checkpoint-dir',str(r/'exact-checkpoints'),
+              '--algorithm','CCSA-DES-exact='+str(ROOT/'work/submissions/ccsa_des_exact_sdk'),
+              '--algorithm','MASOIE-exact='+str(ROOT/'work/submissions/masoie_exact_sdk'),
+              '--calibrate','--pair-checkpoints','--output',str(r/'exact.json')]
+        subprocess.run(exact_args,check=True,timeout=360)
+        exact=read_json(r/'exact.json',limit=8*1024*1024)
+        assert exact['candidate_calibration']['budget_fairness_review_required'] is False
+        for alg in exact['per_algorithm'].values():
+            assert alg['actual_fes_per_node_range']==[317,317]
+            assert alg['max_relative_fe_overrun']==0
+            assert alg['runs'][0]['fes_total']==317*4
     print('HIDDEN_MULTI_E2E_PASS cases=2 seeds=2 signed_runs=4 retry=verified cancel_identity=verified')
     print('PRIVATE_BASELINE_CALIBRATION_PASS synthetic_runs=8 candidate_policies=6 checkpoint_retry=verified')
 

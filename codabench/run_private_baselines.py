@@ -6,6 +6,7 @@ containing opaque case IDs and per-run results; never publish that report.
 """
 from __future__ import annotations
 import argparse
+import copy
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import statistics
 import subprocess
 import stat
 import math
+import tempfile
 import numpy as np
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -21,8 +23,8 @@ sys.path.insert(0,str(ROOT/'tools'))
 sys.path.insert(0,str(ROOT/'codabench'))
 from bridge import Evaluation
 from build_bundle import make_inner_submission
-from multi_policy import validate_evaluation
-from contract import digest,canonical,read_json,MAX_RECEIPT
+from multi_policy import validate_evaluation,make_policy,ordered_pairs,aggregate as aggregate_rows,ROW_FIELDS
+from contract import digest,canonical,read_json,MAX_RECEIPT,signature
 from rpc_competition import IMAGES
 from ranking_core import validate_study,build_reference,policy,rank as rank_studies,paired_diagnostics
 from standard_dataset import load_private_dataset
@@ -38,13 +40,19 @@ def write_private_json(path,obj):
     path=Path(path)
     path.parent.mkdir(parents=True,exist_ok=True)
     data=(json.dumps(obj,sort_keys=True,indent=2,allow_nan=False)+'\n').encode('utf-8')
-    fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+    # Publish a complete, owner-only receipt atomically, never overwrite.
+    fd,tmp=tempfile.mkstemp(prefix='.pending-',dir=path.parent)
     try:
-        with os.fdopen(fd,'wb',closefd=False) as stream:
+        with os.fdopen(fd,'wb') as stream:
             stream.write(data);stream.flush();os.fsync(stream.fileno())
+        os.link(tmp,path)
+        dirfd=os.open(path.parent,os.O_RDONLY|os.O_DIRECTORY)
+        try:
+            os.fsync(dirfd)
+        finally:
+            os.close(dirfd)
     finally:
-        os.close(fd)
-    os.chmod(path,0o600)
+        os.unlink(tmp)
 
 
 def private_directory(path):
@@ -80,6 +88,65 @@ def runtime_provenance():
             'runtime':{'backend':'docker','transport':'binary','channel':'unix'}}
 
 
+def verified_checkpoint(path,policy,public_key,manifest,payload):
+    require(not path.is_symlink(),'Unsafe checkpoint path')
+    if not path.exists():
+        return None
+    require(path.is_file() and path.stat().st_mode&0o077==0,'Unsafe checkpoint permissions')
+    envelope=read_json(path,MAX_RECEIPT)
+    verify_baseline(envelope,policy,public_key,manifest,payload)
+    return envelope
+
+
+def verify_baseline(envelope,policy,public_key,manifest,payload):
+    validate_evaluation(envelope,policy,public_key)
+    receipt=envelope['receipt']
+    require(receipt['algorithm_id']==manifest['algorithm_id'] and
+            receipt['language']==manifest['language'] and
+            receipt['submission_sha256']==digest(payload),'Baseline identity mismatch')
+
+
+def evaluate_pairs(evaluator,payload,manifest,public_key,checkpoint,binding,check_inputs):
+    """Keep each signed pair independently; never publish a partial study."""
+    pairs=ordered_pairs(evaluator.policy)
+    pair_dir=private_directory(checkpoint/'pairs')
+    receipts=[]
+    for index,(case,seed) in enumerate(pairs,1):
+        # The private plan and provider are already validated by Evaluation.
+        # Change only the frozen case/seed scope for this local invocation.
+        single=copy.copy(evaluator)
+        single.plan={**evaluator.plan,'cases':[case],'seeds':[seed]}
+        single.policy=make_policy(single.plan,{case:evaluator.dataset.case_info(case)['nodes']})
+        pair_binding=digest(canonical({'study_binding':binding,'pair_policy':single.policy}))
+        path=pair_dir/(pair_binding+'.json')
+        check_inputs()
+        envelope=verified_checkpoint(path,single.policy,public_key,manifest,payload)
+        cached=envelope is not None
+        if not cached:
+            envelope=single.evaluate(payload)
+            verify_baseline(envelope,single.policy,public_key,manifest,payload)
+            check_inputs()
+            write_private_json(path,envelope)
+        receipts.append(envelope)
+        # No case IDs, seeds, hashes, paths or scores in progress output.
+        print('PRIVATE_BASELINE_PAIR_PASS index={}/{} cached={}'.format(index,len(pairs),str(cached).lower()),flush=True)
+    if len(receipts)==1:
+        return receipts[0]
+    rows=[{k:e['receipt'][k] for k in ROW_FIELDS} for e in receipts]
+    first=receipts[0]['receipt']
+    require(all(e['receipt']['source_review']==first['source_review'] for e in receipts),
+            'Source review changed between pairs')
+    # All rows were verified against single-run policies and the same source;
+    # sign a new complete receipt against the full study policy.
+    head={k:first[k] for k in ('status','submission_sha256','algorithm_id','language','dataset','source_review')}
+    receipt={**head,'schema':evaluator.policy['receipt_schema'],
+             'policy_sha256':digest(canonical(evaluator.policy)),
+             'runs':rows,'scores':aggregate_rows(rows,evaluator.policy)}
+    envelope={'receipt':receipt,'signature':signature(receipt,evaluator.args.key)}
+    verify_baseline(envelope,evaluator.policy,public_key,manifest,payload)
+    return envelope
+
+
 def parse_algorithm(value):
     require('=' in value,'Algorithm must use NAME=SUBMISSION_DIRECTORY')
     name,path=value.split('=',1)
@@ -97,6 +164,7 @@ def main():
     p.add_argument('--plan',type=Path,help='Alternative organizer-only plan inside the private data directory')
     p.add_argument('--output',type=Path,required=True)
     p.add_argument('--checkpoint-dir',type=Path,help='Owner-only directory for verified complete baseline receipts')
+    p.add_argument('--pair-checkpoints',action='store_true',help='Resume each independently signed case/seed pair on a persistent private host')
     p.add_argument('--calibrate',action='store_true',help='Generate candidate-only frozen baseline scales and sensitivity rankings')
     p.add_argument('--algorithm',action='append',type=parse_algorithm,required=True,
                    help='Repeat NAME=SUBMISSION_DIRECTORY, e.g. CCSA-DES=baselines/ccsa_des_sdk')
@@ -138,6 +206,10 @@ def main():
                 for p in (provider_dir,data_dir)), 'Checkpoint storage must be separate from private inputs')
     require(all(output!=p and p not in output.parents for p in (provider_dir,data_dir,checkpoint)),
             'Report must be separate from private inputs and checkpoints')
+    def check_inputs():
+        require(snapshot_digest(provider_dir,data_dir)==private_snapshot and
+                runtime_provenance()=={k:v for k,v in provenance.items() if k!='private_snapshot_sha256'},
+                'Private inputs or evaluator changed during study')
     studies=[]
     # Organizer-only diagnostic, not a participant evaluation or optimum.
     fixed_reference={}
@@ -159,16 +231,16 @@ def main():
                                   'provenance':provenance,'fixed_consensus_reference_private':fixed_reference,
                                   'verification_key':digest(public_key.read_bytes())}))
         receipt_path=checkpoint/(binding+'.json')
-        require(not receipt_path.is_symlink(),'Unsafe checkpoint path')
-        if receipt_path.exists():
-            require(receipt_path.is_file() and receipt_path.stat().st_mode&0o077==0,'Unsafe checkpoint permissions')
-            envelope=read_json(receipt_path,MAX_RECEIPT)
-        else:
-            envelope=evaluator.evaluate(payload)
+        envelope=verified_checkpoint(receipt_path,evaluator.policy,public_key,manifest,payload)
+        if envelope is None:
+            if a.pair_checkpoints:
+                envelope=evaluate_pairs(evaluator,payload,manifest,public_key,checkpoint,binding,check_inputs)
+            else:
+                envelope=evaluator.evaluate(payload)
+        verify_baseline(envelope,evaluator.policy,public_key,manifest,payload)
         aggregate=validate_evaluation(envelope,evaluator.policy,public_key)
         receipt=envelope['receipt']
-        require(receipt['algorithm_id']==manifest['algorithm_id'] and receipt['submission_sha256']==digest(payload),'Baseline identity mismatch')
-        require(snapshot_digest(provider_dir,data_dir)==private_snapshot and runtime_provenance()=={k:v for k,v in provenance.items() if k!='private_snapshot_sha256'},'Private inputs or evaluator changed during study')
+        check_inputs()
         if not receipt_path.exists():
             write_private_json(receipt_path,envelope)
         runs=[]
