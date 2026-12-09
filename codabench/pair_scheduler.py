@@ -85,6 +85,12 @@ class Stop:
     def __init__(self,external):
         self.external=external
         self.local=threading.Event()
+        self.lock=threading.Lock()
+        self.failure=None
+    def fail(self,error):
+        with self.lock:
+            if self.failure is None:self.failure=error
+            self.local.set()
     def is_set(self):
         return self.local.is_set() or (self.external is not None and self.external.is_set())
     def set(self):
@@ -222,7 +228,6 @@ class ScheduledEvaluation:
                     raise ValueError('Residual scheduled containers')
             except BaseException:
                 self.poisoned.set()
-                stop.set()
                 raise
             finally:
                 self.available.put(worker)
@@ -240,16 +245,27 @@ class ScheduledEvaluation:
         stop.check()
         pairs=ordered_pairs(self.policy)
         done={}
-        with ThreadPoolExecutor(max_workers=self.worker_count) as pool:
-            futures={pool.submit(self.one,c,s,data,payload_sha,stop):(c,s) for c,s in pairs}
+        def task(case,seed):
             try:
-                for f in as_completed(futures):
-                    done[futures[f]]=f.result()
-                    print('SCHEDULED_PAIR_PASS completed={}/{}'.format(len(done),len(pairs)),flush=True)
-            except BaseException:
-                stop.set()
-                for f in futures: f.cancel()
+                return self.one(case,seed,data,payload_sha,stop)
+            except BaseException as exc:
+                # Signal failure before a worker can pick up another queued pair.
+                stop.fail(exc)
                 raise
+        try:
+            with ThreadPoolExecutor(max_workers=self.worker_count) as pool:
+                futures={pool.submit(task,c,s):(c,s) for c,s in pairs}
+                try:
+                    for f in as_completed(futures):
+                        done[futures[f]]=f.result()
+                        print('SCHEDULED_PAIR_PASS completed={}/{}'.format(len(done),len(pairs)),flush=True)
+                except BaseException:
+                    stop.set()
+                    for f in futures: f.cancel()
+                    raise
+        except BaseException:
+            if stop.failure is not None:raise stop.failure
+            raise
         stop.check()
         self.check_inputs()
         receipts=[done[p] for p in pairs]
