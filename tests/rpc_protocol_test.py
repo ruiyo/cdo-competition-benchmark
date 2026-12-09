@@ -147,16 +147,16 @@ async def consensus_termination():
     for i in range(t.n):
         await tcall(i,'hello')
         await tcall(i,'evaluate',points=[[0.0,0.0]])
-    for round_id in (1,2,3,4,5):
+    for round_id in (1,2,3,4):
         xs=[[0.0,0.0] for _ in range(t.n)]
         if round_id==2: xs[-1]=[1.0,0.0]
         results=await asyncio.gather(*[
             tcall(i,'consensus_check',x=xs[i],round=round_id)
             for i in range(t.n)])
-        if round_id<5: assert not any(x['stop'] for x in results)
+        assert not any(x['stop'] for x in results)
     assert t.consensus_stable_checks==2 and not t.consensus_stop
     results=await asyncio.gather(*[
-        tcall(i,'consensus_check',x=[0.0,0.0],round=6)
+        tcall(i,'consensus_check',x=[0.0,0.0],round=5)
         for i in range(t.n)])
     assert all(x['stop'] for x in results)
 
