@@ -1,0 +1,51 @@
+name: Remove exposed historical benchmark artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cleanup-sensitive-artifacts.yml'
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  delete-allowlisted-artifacts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Delete only the three reviewed historical artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # Fixed ID/name allowlist. Never enumerate and delete arbitrary artifacts.
+          declare -a IDS=(15820043421 15820600776 15820083954)
+          declare -a NAMES=(
+            "cdo-hosted-optimization-bundles-v082"
+            "hosted-trusted-validation-CCSA_DES"
+            "hosted-trusted-validation-MASOIE"
+          )
+
+          for i in "${!IDS[@]}"; do
+            id="${IDS[$i]}"
+            expected="${NAMES[$i]}"
+            actual="$(gh api "repos/$GH_REPO/actions/artifacts/$id" --jq '.name')"
+            if [[ "$actual" != "$expected" ]]; then
+              echo "Refusing to delete artifact $id: expected '$expected', got '$actual'" >&2
+              exit 1
+            fi
+            gh api --method DELETE "repos/$GH_REPO/actions/artifacts/$id"
+            if gh api "repos/$GH_REPO/actions/artifacts/$id" >/dev/null 2>&1; then
+              echo "Artifact $id still exists after deletion" >&2
+              exit 1
+            fi
+            echo "DELETED_REVIEWED_ARTIFACT id=$id name=$expected"
+          done
+
+          echo "HISTORICAL_ARTIFACT_CLEANUP_PASS"
