@@ -54,7 +54,7 @@ def main():
                  'cases':hidden_cases,'seeds':[101,202],
                  'max_fes_per_node':2000,'termination':'budget','timeout_seconds':240}
     hidden_nodes={case:20 for case in hidden_cases}
-    hidden_policy=make_policy(hidden_plan,hidden_nodes,hidden=True)
+    hidden_policy=make_policy(hidden_plan,hidden_nodes)
     assert len(ordered_pairs(hidden_policy))==56
     assert len(score_columns(hidden_policy))==112
     assert all('qhidden' not in title+key for title,key,_ in score_columns(hidden_policy))
