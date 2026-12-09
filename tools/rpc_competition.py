@@ -429,7 +429,7 @@ def make_record(dataset,case,seed,plan,session,seconds,solutions):
     scores=dataset.score_solutions(case,x)
     over=[max(0,v-session.budget) for v in session.fes]
     costs=[e+p for e,p in zip(session.events,session.population)]
-    return {'schema':2,'status':'ok','problem':case,'seed':seed,'nodes':n,
+    record={'schema':2,'status':'ok','problem':case,'seed':seed,'nodes':n,
             'dimension':session.d,'max_fes':session.budget,'termination':plan['termination'],
             **scores,'elapsed_seconds':seconds,
             'fes_per_node':session.fes,'fes_total':sum(session.fes),
@@ -439,6 +439,12 @@ def make_record(dataset,case,seed,plan,session,seconds,solutions):
             'population_per_node':session.population,'communicated_population_total':sum(session.population),
             'cost_per_node':costs,'communication_cost_total':sum(costs),'communication_cost_mean':sum(costs)/n,
             'control_messages_per_node':[0]*n,'control_messages_total':0}
+    if plan['termination']=='consensus_or_budget':
+        record.update({'termination_reason':session.termination_reason,
+                       'consensus_error':session.consensus_last_error,
+                       'consensus_stable_checks':session.consensus_stable_checks,
+                       'consensus_stop_round':session.consensus_stop_round})
+    return record
 
 def failure_code(message):
     """Bounded organizer diagnostic category; never echo participant text."""
@@ -498,7 +504,7 @@ def test(args,dataset=None,cancel_event=None):
                     start=time.monotonic();cpu_start=time.process_time()
                     try:
                         oracle=validate_local_oracle(dataset.create_local_oracle(case),dataset.case_info(case))
-                        session=Session(oracle,seed,plan['max_fes_per_node'],plan['termination'],plan.get('max_fes_overrun_per_node'))
+                        session=Session(oracle,seed,plan['max_fes_per_node'],plan['termination'],plan.get('max_fes_overrun_per_node'),plan.get('consensus_tolerance'),plan.get('consensus_stable_window'))
                         asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds'],args.transport,args.channel,cancel_event,resource_labels))
                         record=make_record(dataset,case,seed,plan,session,time.monotonic()-start,out/(stem+'.csv'))
                         write_json(out/(stem+'.native.json'),record)

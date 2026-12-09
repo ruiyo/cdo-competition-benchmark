@@ -74,10 +74,19 @@ def load_plan(path, dataset):
     require(isinstance(p.get('seeds'),list) and bool(p['seeds']), 'Empty seed list')
     require(all(type(x) is int and 0<=x<2**64 for x in p['seeds']) and len(set(p['seeds']))==len(p['seeds']),'Invalid or duplicate seeds')
     require(type(p.get('max_fes_per_node')) is int and 0<p['max_fes_per_node']<2**31, 'Invalid FE budget')
-    require(p.get('termination') in ('natural','budget'), 'Invalid termination policy')
+    require(p.get('termination') in ('natural','budget','consensus_or_budget'), 'Invalid termination policy')
+    consensus_fields={'consensus_tolerance','consensus_stable_window'}
+    if p['termination']=='consensus_or_budget':
+        require(consensus_fields<=set(p) and type(p.get('consensus_tolerance')) in (int,float)
+                and np.isfinite(p['consensus_tolerance']) and 0<p['consensus_tolerance']<=1e6
+                and type(p.get('consensus_stable_window')) is int
+                and 1<=p['consensus_stable_window']<=100,
+                'Consensus termination requires valid tolerance and stable window')
+    else:
+        require(not (consensus_fields & set(p)),'Consensus parameters require consensus_or_budget mode')
     if 'max_fes_overrun_per_node' in p:
         cap=p['max_fes_overrun_per_node']
-        require(p['termination']=='budget' and type(cap) is int and
+        require(p['termination'] in ('budget','consensus_or_budget') and type(cap) is int and
                 0<=cap<=p['max_fes_per_node'] and p['max_fes_per_node']+cap<2**31,
                 'Invalid FE overrun cap')
     require(type(p.get('timeout_seconds')) is int and p['timeout_seconds']>0,'Invalid timeout')
@@ -91,6 +100,18 @@ def evaluate(dataset, plan, case, seed, record, solutions):
     if plan['termination']=='budget':
         require(all(f>=plan['max_fes_per_node'] for f in record['fes_per_node']),
                 'Budget-only run stopped before reaching budget')
+    if plan['termination']=='consensus_or_budget':
+        reason=record.get('termination_reason')
+        if reason=='consensus':
+            require(record.get('consensus_error') is not None and
+                    record['consensus_error']<=plan['consensus_tolerance'] and
+                    record.get('consensus_stable_checks',0)>=plan['consensus_stable_window'] and
+                    type(record.get('consensus_stop_round')) is int,
+                    'Invalid consensus termination evidence')
+        else:
+            require(reason=='budget' and
+                    all(f>=plan['max_fes_per_node'] for f in record['fes_per_node']),
+                    'Run stopped before consensus or FE budget')
     if 'max_fes_overrun_per_node' in plan:
         require(max(record['fes_per_node'])<=plan['max_fes_per_node']+plan['max_fes_overrun_per_node'],
                 'FE overrun cap exceeded')
@@ -105,10 +126,14 @@ def evaluate(dataset, plan, case, seed, record, solutions):
             'fes_overrun_per_node':record['fes_overrun_per_node'],
             'fes_overrun_max':record['fes_overrun_max'],
             'elapsed_seconds':record['elapsed_seconds'],
+            **({k:record[k] for k in ('termination_reason','consensus_error',
+                                      'consensus_stable_checks','consensus_stop_round')}
+               if plan['termination']=='consensus_or_budget' else {}),
             'trust_model':'organizer_native_harness_trusted_code_only'}
 
 def test_submission(args, dataset):
     p = load_plan(args.plan,dataset)
+    require(p['termination']!='consensus_or_budget','Consensus stopping is available only through the isolated Agent SDK')
     require('max_fes_overrun_per_node' not in p,
             'Capped budgets require the isolated RPC evaluator, not the native harness')
     out = args.output.resolve()

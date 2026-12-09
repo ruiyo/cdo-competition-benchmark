@@ -79,11 +79,11 @@ def unpack(header,raw,payload):
 
 def request(meta,field,a,dimension):
     op=meta.get('op')
-    expected={'evaluate':'points','send_vectors':'vectors','finish':'x'}.get(op) if isinstance(op,str) else None
+    expected={'evaluate':'points','send_vectors':'vectors','finish':'x','consensus_check':'x'}.get(op) if isinstance(op,str) else None
     check(field==expected,'Unexpected or missing binary array field')
     if field is not None:
         check(field not in meta,'Duplicate binary array field')
-        check(a.ndim==(1 if field=='x' else 2) and a.shape[-1]==dimension,'Invalid binary vector dimension')
+        check(a.ndim==(1 if field in ('x','consensus_check') else 2) and a.shape[-1]==dimension,'Invalid binary vector dimension')
         meta[field]=a
     return meta
 

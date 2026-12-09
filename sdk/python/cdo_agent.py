@@ -27,6 +27,10 @@ class Agent:
         self.seed=info['seed']
         self.max_fes=info['max_fes']
         self.termination=info['termination']
+        self.consensus_tolerance=info.get('consensus_tolerance')
+        self.consensus_stable_window=info.get('consensus_stable_window')
+        self._consensus_stop=False
+        self._consensus_round=0
         self.fes=0
         self.sent_events=0
         self.sent_individuals=0
@@ -35,7 +39,7 @@ class Agent:
         self._id+=1
         request={'id':self._id,'op':op,**kwargs}
         if self._binary:
-            field={'evaluate':'points','send_vectors':'vectors','finish':'x'}.get(op)
+            field={'evaluate':'points','send_vectors':'vectors','finish':'x','consensus_check':'x'}.get(op)
             values=request.pop(field) if field else None
             w=self._wire
             sys.stdout.buffer.write(w.pack(request,field,values))
@@ -61,7 +65,7 @@ class Agent:
 
     @property
     def budget_reached(self):
-        return self.fes>=self.max_fes
+        return self.fes>=self.max_fes or self._consensus_stop
 
     def evaluate(self,x):
         return self.evaluate_batch([x])[0]
@@ -86,6 +90,20 @@ class Agent:
 
     def poll(self,peer=None,tag=None):
         return self.receive(peer=peer,tag=tag,block=False)
+
+    def check_consensus(self,x,round_id=None):
+        """Report this Agent's candidate; receive only a global stop bit."""
+        if self.termination!='consensus_or_budget':
+            return False
+        if round_id is None:
+            round_id=self._consensus_round+1
+        if type(round_id) is not int or round_id!=self._consensus_round+1:
+            raise ProtocolError('Consensus round must increase sequentially')
+        result=self._call('consensus_check',round=round_id,
+                          x=x if self._binary else [float(v) for v in x])
+        self._consensus_round=round_id
+        self._consensus_stop=bool(result['stop'])
+        return self._consensus_stop
 
     def finish(self,x):
         """Submit the node's final decision. Return from your program afterwards."""

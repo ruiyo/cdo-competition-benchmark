@@ -32,6 +32,8 @@ struct ReceiveResult {
 class Agent {
     std::uint64_t request_id_=0;
     bool finished_=false;
+    bool consensus_stop_=false;
+    std::uint64_t consensus_round_=0;
     static constexpr std::size_t MAX_FRAME=2*1024*1024, MAX_META=65536, MAX_BATCH=2048;
     const bool binary_=[]{const char* e=std::getenv("CDO_TRANSPORT"); return e && std::string(e)=="binary";}();
     static void put_u32(std::string& s,std::uint32_t x){
@@ -144,6 +146,8 @@ public:
     std::map<int,double> weights;
     std::uint64_t seed=0,max_fes=0,fes=0,sent_events=0,sent_individuals=0;
     std::string termination;
+    double consensus_tolerance=0.0;
+    int consensus_stable_window=0;
     Agent() {
         auto r=call("hello");
         if(r.at("api")!="cdo.agent.jsonl.v1") throw std::runtime_error("Unsupported API");
@@ -152,6 +156,10 @@ public:
         lower_bound=r.at("lower_bound").get<double>(); upper_bound=r.at("upper_bound").get<double>();
         seed=r.at("seed").get<std::uint64_t>(); max_fes=r.at("max_fes").get<std::uint64_t>();
         termination=r.at("termination").get<std::string>();
+        if(termination=="consensus_or_budget"){
+            consensus_tolerance=r.at("consensus_tolerance").get<double>();
+            consensus_stable_window=r.at("consensus_stable_window").get<int>();
+        }
         for(const auto& x:r.at("neighbors")){
             int j=x.at("id").get<int>(); neighbors.push_back(j);
             weights.emplace(j,x.at("weight").get<double>());
@@ -159,8 +167,21 @@ public:
     }
     Agent(const Agent&)=delete;
     Agent& operator=(const Agent&)=delete;
-    bool budget_reached() const {return fes>=max_fes;}
+    bool budget_reached() const {return fes>=max_fes || consensus_stop_;}
     Json status(){return call("status");}
+    bool check_consensus(const Vector& x,std::uint64_t round){
+        if(termination!="consensus_or_budget")return false;
+        if(round==0||round!=consensus_round_+1)throw std::runtime_error("Consensus round must increase sequentially");
+        if(x.size()!=static_cast<size_t>(dimension))throw std::runtime_error("Invalid consensus vector dimension");
+        Json result;
+        if(binary_){
+            std::string data;data.reserve(8*x.size());for(double v:x)append_double(data,v);
+            result=call("consensus_check",{{"round",round}},"x",{x.size()},data);
+        }else result=call("consensus_check",{{"round",round},{"x",x}});
+        consensus_round_=round;
+        consensus_stop_=result.at("stop").get<bool>();
+        return consensus_stop_;
+    }
     std::vector<double> evaluate_batch(const Population& points){
         return call_population("evaluate",Json::object(),"points",points).at("values").get<std::vector<double>>();
     }

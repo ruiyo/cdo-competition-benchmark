@@ -96,15 +96,35 @@ class LegacyLocalOracle:
         return values.tolist()
 
 class Session:
-    def __init__(self, oracle, seed, budget, termination, max_fes_overrun=None):
+    def __init__(self, oracle, seed, budget, termination, max_fes_overrun=None, consensus_tolerance=None, consensus_stable_window=None):
         self.oracle = oracle
         self.n, self.d = oracle.n, oracle.d
         self.seed, self.budget, self.termination = seed, budget, termination
+        require(termination in ('natural','budget','consensus_or_budget'),'Invalid termination mode')
         require(max_fes_overrun is None or
-                (termination=='budget' and type(max_fes_overrun) is int and
+                (termination in ('budget','consensus_or_budget') and type(max_fes_overrun) is int and
                  0<=max_fes_overrun<=budget and budget+max_fes_overrun<=MAX_FES_COUNTER),
                 'Invalid FE overrun cap')
+        if termination=='consensus_or_budget':
+            require(max_fes_overrun is not None and type(consensus_tolerance) in (int,float)
+                    and math.isfinite(consensus_tolerance) and 0<consensus_tolerance<=1e6
+                    and type(consensus_stable_window) is int and 1<=consensus_stable_window<=100,
+                    'Consensus termination requires a tolerance, stable window and FE cap')
+        else:
+            require(consensus_tolerance is None and consensus_stable_window is None,
+                    'Consensus parameters require consensus_or_budget mode')
         self.fe_cap=None if max_fes_overrun is None else budget+max_fes_overrun
+        self.consensus_tolerance=float(consensus_tolerance) if consensus_tolerance is not None else None
+        self.consensus_stable_window=consensus_stable_window
+        self.consensus_last_round=[0]*self.n
+        self.consensus_rounds={}
+        self.consensus_stop=False
+        self.consensus_stop_round=None
+        self.consensus_stop_vectors=[None]*self.n
+        self.consensus_last_error=None
+        self.consensus_stable_checks=0
+        self.consensus_checks=0
+        self.termination_reason=None
         self.weights = [oracle.neighbor_weights(i) for i in range(self.n)]
         self.neighbors = [tuple(w) for w in self.weights]
         self.fes = [0]*self.n
@@ -205,7 +225,10 @@ class Session:
                 'upper_bound':self.oracle.bounds[1],
                 'neighbors':[{'id':j,'weight':self.weights[i][j]} for j in self.neighbors[i]],
                 'seed':seed_for(self.seed,i), 'max_fes':self.budget,
-                'termination':self.termination}
+                'termination':self.termination,
+                **({'consensus_tolerance':self.consensus_tolerance,
+                    'consensus_stable_window':self.consensus_stable_window}
+                   if self.termination=='consensus_or_budget' else {})}
 
     def closed(self, i, peer):
         sources = self.neighbors[i] if peer is None else (peer,)
@@ -225,7 +248,8 @@ class Session:
         fields = {'hello':set(), 'status':set(), 'evaluate':{'points'},
                   'send_vectors':{'peer','tag','vectors'},
                   'send_scalar':{'peer','tag','value'},
-                  'receive':{'peer','tag','block'}, 'finish':{'x'}}
+                  'receive':{'peer','tag','block'}, 'consensus_check':{'x','round'},
+                  'finish':{'x'}}
         require(isinstance(op,str) and op in fields,'Unknown operation')
         require(set(r)=={'id','op'}|fields[op], 'Unexpected or missing request fields')
         if op=='hello':
@@ -235,6 +259,49 @@ class Session:
         require(self.hello[i] and self.final[i] is None, 'Agent is not active')
         if op=='status':
             return self.status(i)
+        if op=='consensus_check':
+            require(self.termination=='consensus_or_budget',
+                    'Consensus checks are not enabled for this run')
+            candidate=np.asarray(vector(r['x'],self.d,self.oracle.bounds),dtype=np.float64)
+            round_id=r['round']
+            require(type(round_id) is int and 1<=round_id<2**31,
+                    'Invalid consensus round')
+            if self.consensus_stop:
+                return {'stop':True}
+            if any(x is not None for x in self.final):
+                return {'stop':False}
+            require(round_id==self.consensus_last_round[i]+1,
+                    'Consensus rounds must be sequential per Agent')
+            self.consensus_last_round[i]=round_id
+            state=self.consensus_rounds.setdefault(round_id,{
+                'reports':{},'event':asyncio.Event(),'result':None,'responses':0})
+            require(i not in state['reports'],'Duplicate consensus report')
+            state['reports'][i]=candidate
+            if len(state['reports'])==self.n:
+                matrix=np.stack([state['reports'][j] for j in range(self.n)],axis=0)
+                center=np.mean(matrix,axis=0)
+                error=float(np.mean(np.linalg.norm(matrix-center,axis=1)))
+                self.consensus_last_error=error
+                self.consensus_checks+=1
+                self.consensus_stable_checks=(self.consensus_stable_checks+1
+                    if error<=self.consensus_tolerance else 0)
+                if self.consensus_stable_checks>=self.consensus_stable_window:
+                    self.consensus_stop=True
+                    self.consensus_stop_round=round_id
+                    self.consensus_stop_vectors=[state['reports'][j].copy() for j in range(self.n)]
+                state['result']=self.consensus_stop
+                state['event'].set()
+            elif any(x is not None for x in self.final):
+                state['result']=False
+                state['event'].set()
+            else:
+                # Synchronous round barrier. Only a stop bit leaves the trusted host.
+                await state['event'].wait()
+            result=bool(state['result'])
+            state['responses']+=1
+            if state['responses']>=len(state['reports']):
+                self.consensus_rounds.pop(round_id,None)
+            return {'stop':result}
         if op=='evaluate':
             p=r['points']
             points=population_array(p,self.d,self.oracle.bounds)
@@ -299,7 +366,20 @@ class Session:
             require(self.fes[i]>0,'At least one valid local evaluation is required')
             if self.termination=='budget':
                 require(self.fes[i]>=self.budget,'Budget-mode node stopped early')
+            elif self.termination=='consensus_or_budget':
+                if self.consensus_stop:
+                    require(self.consensus_stop_vectors[i] is not None and
+                            np.array_equal(np.asarray(x,dtype=np.float64),self.consensus_stop_vectors[i]),
+                            'Final solution must match the consensus-checked candidate')
+                    self.termination_reason='consensus'
+                else:
+                    require(self.fes[i]>=self.budget,'Node stopped before consensus or FE budget')
+                    self.termination_reason='budget'
             self.final[i]=x
+            for state in self.consensus_rounds.values():
+                if state['result'] is None:
+                    state['result']=False
+                    state['event'].set()
             # This receiver no longer consumes messages.
             self.mail[i].clear();self.bytes[i]=0
             for j in self.neighbors[i]: self.changed[j].set()
