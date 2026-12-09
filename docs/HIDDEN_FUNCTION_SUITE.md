@@ -115,7 +115,9 @@ the first private round: 4 objective families, 3 instances per family, 12
 opaque cases, 100 dimensions, 20/40/81 nodes, 2 seeds per case and 24 paired
 runs. Its objective implementation, master seed, plan and case map are not
 committed to this public repository. The initial 2,000-FE/node budget is a
-smoke/pilot setting, not the final official budget.
+smoke/pilot setting, not the final official budget. Trusted baseline comparison is available through
+`codabench/run_private_baselines.py`; it runs organizer-selected submissions
+through the same Bridge and writes a private per-case/per-family report.
 
 
 ## 7. Organizer-side validation
@@ -126,3 +128,14 @@ with `--require-first-suite` for the initial 12-case round. The validator
 checks private path permissions, provider/catalog opacity, node metadata,
 reciprocal connected graphs, local objective determinism, finite values and
 independent scoring. Its report is owner-only and omits case IDs and seeds.
+
+
+## 8. Trusted baseline comparison
+
+After installing the private package and preparing the baseline SDK submissions,
+run `codabench/run_private_baselines.py` with the private provider/data paths,
+persistent Ed25519 key pair, and at least two `--algorithm NAME=PATH` inputs.
+The report is written outside the public repository with owner-only permissions.
+It compares fitness only within the same hidden case and seed and summarizes
+families separately; it does not create an official cross-family raw-fitness
+ranking.
