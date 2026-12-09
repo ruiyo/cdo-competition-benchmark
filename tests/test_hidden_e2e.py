@@ -121,6 +121,27 @@ def main():
                 assert 'ALREADY_COMPLETED True' in result and 'JOB_FOUND True' in result
             finally:
                 server.shutdown();thread.join(timeout=5);evaluator.close()
+        # End-to-end consensus stopping through both Python and C++ Agent SDKs.
+        consensus_plan={'schema':'cdo.test-plan.v1','dataset':{'id':'cdo-hidden-smoke','version':'private-test-1'},
+            'cases':[cases[0]],'seeds':[seeds[0]],'max_fes_per_node':100,
+            'termination':'consensus_or_budget','consensus_tolerance':1e-3,
+            'consensus_stable_window':3,'timeout_seconds':120,
+            'max_fes_overrun_per_node':100}
+        private(data/'consensus_plan.json',canonical(consensus_plan))
+        consensus_settings=argparse.Namespace(dataset_mode='hidden-private',
+            private_data_dir=data,private_provider_dir=provider,plan=data/'consensus_plan.json',
+            work=work,key=key)
+        for example in ('rpc_consensus_stop','rpc_consensus_stop_cpp'):
+            ce=bridge.Evaluation(consensus_settings)
+            payload=make_inner_submission(ROOT/'examples'/example)
+            envelope=ce.evaluate(payload)
+            validate_evaluation(envelope,ce.policy,pub)
+            receipt=envelope['receipt']
+            assert receipt['termination_reason']=='consensus'
+            assert receipt['consensus_stable_checks']==3 and receipt['consensus_stop_round']==3
+            assert receipt['consensus_error']<=1e-3
+            assert receipt['fes_per_node']==[3]*4
+            assert receipt['metrics']['disagreement']==receipt['consensus_error']
         # The capped hidden round above must finish at exactly the FE threshold.
         # The existing fixed-iteration baseline ports require the soft-budget
         # compatibility plan at this deliberately tiny synthetic threshold.

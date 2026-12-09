@@ -63,6 +63,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y python3-numpy openssl
           python3 -m compileall -q codabench tests tools sdk/python
+          python3 tests/rpc_protocol_test.py
           python3 tests/codabench_contract_test.py
           python3 tests/codabench_multi_test.py
           python3 tests/test_dual_bundle.py
