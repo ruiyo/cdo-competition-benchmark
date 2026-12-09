@@ -75,3 +75,32 @@ binary_decode_seconds, binary_encode_seconds and transport.
 ## V0.6.1 measured results and V0.6.2 follow-up
 
 The 20-node CCSA-DES binary 100k run passed at 100,104 FEs/node in 146.04s. The measured oracle time was 56.92s, binary decoding 14.61s, encoding 11.48s. These are cumulative component times, not a mutually exclusive wall-time breakdown. The 1m and 3m gates did not run. V0.6.2 profiles the optional direct channel and caches immutable oracle coefficients; the original scorer, FE and communication rules are unchanged. See [DIRECT_CHANNEL.md](DIRECT_CHANNEL.md).
+
+## Scheduled development pressure study
+
+codabench/run_scale_study.py executes the original complete-round SDK
+baselines through the same scheduled, signed evaluator used by the Bridge.
+It supports representative public or private-development cases at 20/40/81
+nodes. The 100k, 1m and 3m FE ladder uses actual runs, with the common
+configurable soft allowance (default 3000). Larger stages run only if a
+1.5x conservative measured-time projection fits the next per-pair deadline
+and the study wall budget. An unexecuted stage is explicitly "not_run"; only
+an actually completed 3m stage sets formal_budget_tested.
+
+The study observes local Linux MemAvailable and Docker MemTotal, keeps at
+least 2 GiB or 25% headroom, and admits at most the requested number of
+128-MiB Agent-equivalent slots. A host that cannot fit the largest case
+is reported blocked; no resource cap is relaxed. This is conservative
+admission on a dedicated local Docker host, not a measured aggregate
+container RSS guarantee. For the optional two-seed 10k probe, serial and
+two-worker evaluation use independent empty checkpoint stores; resource
+allocation must fit both cases at once. Record actual wall time, FE counts,
+wire bytes, minimum observed host memory, accumulated oracle time and
+whether matched metrics and communication counts agree. Do not compare
+time-dependent audit hashes as deterministic outputs.
+
+Only allowlisted performance aggregates are exported. The hidden mode
+requires development-calibration-v1, never the official private provider
+data. The private companion runs the workload with owner-only raw logs
+and temporary keys. A single representative case per size is not a
+complete formal test suite or ranking.

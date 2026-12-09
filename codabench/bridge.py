@@ -77,7 +77,13 @@ class Evaluation:
             summary=read_json(out/'summary.json')
             rows=read_json(out/'runs.json')
             receipt=make_receipt(data,manifest,summary,rows,self.policy)
-            return {'receipt':receipt,'signature':signature(receipt,self.args.key)}
+            envelope={'receipt':receipt,'signature':signature(receipt,self.args.key)}
+            # Optional trusted in-process resource observer for organizer-only
+            # studies. It is never set by a submission or Bridge request.
+            observer=getattr(self,'_profile_observer',None)
+            if observer is not None:
+                observer(out,receipt)
+            return envelope
 
 
 class JobManager:

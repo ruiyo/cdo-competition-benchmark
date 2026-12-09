@@ -67,6 +67,7 @@ jobs:
           python3 tests/codabench_multi_test.py
           python3 tests/test_dual_bundle.py
           python3 tests/test_pair_scheduler.py
+          python3 tests/test_scale_study.py
           python3 tests/test_source_compliance.py
           python3 tests/test_hidden_dataset_provider.py
           python3 tests/test_hidden_e2e.py
