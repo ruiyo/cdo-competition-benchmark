@@ -133,5 +133,5 @@ def native_check(dataset,file):
 
 if __name__=='__main__':
     p=argparse.ArgumentParser();p.add_argument('--native-csv',type=Path);p.add_argument('--dataset',type=Path)
-    a=p.parse_args();asyncio.run(protocol())
+    a=p.parse_args();asyncio.run(protocol());asyncio.run(consensus_termination())
     if a.native_csv: native_check(Legacy2025Dataset(a.dataset),a.native_csv)

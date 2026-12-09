@@ -36,12 +36,16 @@ def signed_fixture(policy,key):
     for i,(case,seed) in enumerate(ordered_pairs(policy)):
         n=policy['nodes_by_case'][case] if 'nodes_by_case' in policy else policy['nodes']
         f=policy['max_fes_per_node']
-        rows.append({'status':'pass','dataset':policy['dataset'],'algorithm_id':'dual_fixture',
-                     'trust_model':'docker_isolated_prototype','case':case,'seed':seed,
-                     'fes_per_node':[f]*n,'fes_total':f*n,'communication_events_total':2*n,
-                     'communicated_population_total':3*n,'communication_cost_mean':5.,
-                     'communication_audit':audit_fixture(n),'source_review':source_review_fixture(),
-                     'metrics':{'fitness':float(i+10),'disagreement':.01}})
+        row={'status':'pass','dataset':policy['dataset'],'algorithm_id':'dual_fixture',
+             'trust_model':'docker_isolated_prototype','case':case,'seed':seed,
+             'fes_per_node':[f]*n,'fes_total':f*n,'communication_events_total':2*n,
+             'communicated_population_total':3*n,'communication_cost_mean':5.,
+             'communication_audit':audit_fixture(n),'source_review':source_review_fixture(),
+             'metrics':{'fitness':float(i+10),'disagreement':.01}}
+        if policy['termination']=='consensus_or_budget':
+            row.update({'termination_reason':'budget','consensus_error':None,
+                        'consensus_stable_checks':0,'consensus_stop_round':None})
+        rows.append(row)
     summary={'status':'pass','dataset':policy['dataset'],'backend':'docker',
              'transport':'binary','channel':'unix','algorithm_id':'dual_fixture',
              'language':'python','passed_runs':len(rows),'total_runs':len(rows)}
@@ -56,7 +60,8 @@ def main():
         tk,tp=keypair(root,'test')
         hidden={'schema':'cdo.test-plan.v1','dataset':{'id':'cdo-hidden-dual-fixture',
                 'version':'synthetic-1'},'cases':['SYNTHETIC_PRIVATE_CASE_X','SYNTHETIC_PRIVATE_CASE_Y'],
-                'seeds':[987654321,987654322],'max_fes_per_node':40,'termination':'budget',
+                'seeds':[987654321,987654322],'max_fes_per_node':40,'termination':'consensus_or_budget',
+                'consensus_tolerance':0.001,'consensus_stable_window':3,
                 'timeout_seconds':90,'max_fes_overrun_per_node':0}
         hp=root/'hidden.json';np=root/'nodes.json'
         hp.write_bytes(canonical(hidden));hp.chmod(0o600)
