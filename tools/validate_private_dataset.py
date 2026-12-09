@@ -18,12 +18,33 @@ TOOLS=ROOT/'tools'
 if str(TOOLS) not in sys.path:
     sys.path.insert(0,str(TOOLS))
 from standard_dataset import load_private_dataset,validate_local_oracle
-from competition import load_plan
 
 
 def require(ok,message):
     if not ok:
         raise ValueError(message)
+
+
+def load_private_plan(path,dataset):
+    plan=json.loads(Path(path).read_text(encoding='utf-8'))
+    expected={'schema','dataset','cases','seeds','max_fes_per_node','termination','timeout_seconds'}
+    require(isinstance(plan,dict) and set(plan)==expected and
+            plan['schema']=='cdo.test-plan.v1','Invalid private test plan')
+    require(plan['dataset']==dataset.identity,'Private plan dataset/version mismatch')
+    cases=plan['cases'];seeds=plan['seeds']
+    require(isinstance(cases,list) and 1<=len(cases)<=12 and
+            all(isinstance(c,str) and c for c in cases) and len(set(cases))==len(cases),
+            'Invalid private case list')
+    for case in cases:
+        dataset.case_info(case)
+    require(isinstance(seeds,list) and 1<=len(seeds)<=3 and
+            all(type(seed) is int and 0<=seed<2**64 for seed in seeds) and
+            len(set(seeds))==len(seeds),'Invalid private seed list')
+    require(type(plan['max_fes_per_node']) is int and 0<plan['max_fes_per_node']<2**31 and
+            plan['termination'] in ('natural','budget') and
+            type(plan['timeout_seconds']) is int and plan['timeout_seconds']>0,
+            'Invalid private budget or timeout')
+    return plan
 
 
 def write_private_json(path,obj):
@@ -49,7 +70,7 @@ def validate(provider_dir:Path,data_dir:Path,strict_first_suite=False):
     forbidden={'cases','functions','seeds','parameters','matrices','optima','instances'}
     require(not (forbidden & set(catalog)),'Private provider catalog exposes test metadata')
 
-    plan=load_plan(Path(data_dir)/'test_plan.json',dataset)
+    plan=load_private_plan(Path(data_dir)/'test_plan.json',dataset)
     nodes=json.loads((Path(data_dir)/'nodes.json').read_text(encoding='utf-8'))
     require(set(nodes)==set(plan['cases']),'Private node map and plan differ')
     require(len(plan['cases'])==len(set(plan['cases'])),'Duplicate private cases')
