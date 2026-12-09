@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 import io
 import json
+import os
+import tempfile
 import stat
 import struct
 import subprocess
@@ -65,8 +67,44 @@ def logo():
         return struct.pack('!I',len(data))+tag+data+struct.pack('!I',zlib.crc32(tag+data)&0xffffffff)
     return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!2I5B',size,size,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b'')
 
+def private_output_dir(path):
+    path=Path(path)
+    require(not path.is_symlink(),'Private output directory must not be a symlink')
+    resolved=path.resolve()
+    require(resolved!=ROOT and ROOT not in resolved.parents,
+            'Private output must be outside the repository')
+    path.mkdir(parents=True,exist_ok=True,mode=0o700)
+    require(path.is_dir() and path.stat().st_uid==os.getuid() and
+            stat.S_IMODE(path.stat().st_mode)&0o077==0,
+            'Use an owner-only private output directory (chmod 700)')
+    return path.resolve(strict=True)
+
+def write_new_private(path,data):
+    path=Path(path)
+    require(not path.exists() and not path.is_symlink(),'Use a new private output filename')
+    fd,tmp=tempfile.mkstemp(prefix='.cdo-',suffix='.tmp',dir=path.parent)
+    try:
+        with os.fdopen(fd,'wb') as stream:
+            stream.write(data);stream.flush();os.fsync(stream.fileno())
+        os.link(tmp,path,follow_symlinks=False)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
 def build(output,public_key,image,start,queue=None,profile='single',policy_output=None,plan_path=None,nodes_json=None):
-    output.mkdir(parents=True,exist_ok=True)
+    require(profile in ('single','multi','hidden'),'Unknown competition profile')
+    if profile=='hidden':
+        output=private_output_dir(output)
+        if policy_output is not None:
+            raw=Path(policy_output)
+            require(not raw.exists() and not raw.is_symlink(),'Use a new private policy filename')
+            policy_output=private_output_dir(raw.parent)/raw.name
+        names=('CDO_Codabench_Hidden_Function_Pilot.zip','rpc_numpy_search.zip','rpc_cpp_search.zip')
+        require(all(not (output/n).exists() and not (output/n).is_symlink() for n in names),
+                'Use a fresh hidden bundle output directory')
+        require(policy_output is None or policy_output not in [output/n for n in names],
+                'Policy output conflicts with archive filename')
+    else:
+        output.mkdir(parents=True,exist_ok=True)
     # Normalize public key with OpenSSL, never copy private-key bytes into a bundle.
     pub=subprocess.run(['openssl','pkey','-pubin','-in',str(public_key),'-pubout'],
                        capture_output=True,check=True,timeout=10).stdout
@@ -88,6 +126,7 @@ def build(output,public_key,image,start,queue=None,profile='single',policy_outpu
         plan=json.loads(plan_path.read_text())
         actual_nodes=json.loads(nodes_json.read_text())
         policy=make_policy(plan,actual_nodes)
+        require(policy['dataset']['id'].startswith('cdo-hidden-'),'Hidden profile requires a private dataset identity')
     else:
         plan_name='codabench_multi_pilot.json' if profile=='multi' else 'codabench_pilot.json'
         plan=json.loads((ROOT/'test_plans'/plan_name).read_text())
@@ -119,7 +158,10 @@ def build(output,public_key,image,start,queue=None,profile='single',policy_outpu
     for name in ('rpc_numpy_search','rpc_cpp_search'):
         data=make_submission(ROOT/'examples'/name)
         samples[name+'.zip']=data
-        (output/(name+'.zip')).write_bytes(data)
+        if hidden:
+            write_new_private(output/(name+'.zip'),data)
+        else:
+            (output/(name+'.zip')).write_bytes(data)
     kit={'README.md':(HERE/'pages/participate.md').read_bytes(),
          'PARTICIPANT_GUIDE.md':(ROOT/'docs/PARTICIPANT_GUIDE.md').read_bytes(),
          'PARTICIPANT_GUIDE_ZH.md':(ROOT/'docs/PARTICIPANT_GUIDE_ZH.md').read_bytes(),
@@ -159,12 +201,18 @@ def build(output,public_key,image,start,queue=None,profile='single',policy_outpu
     bundle['pages/overview.md']=overview.encode('utf-8')
     bundle.update({'starting_kit/'+k:v for k,v in kit.items()})
     path=output/('CDO_Codabench_Hidden_Function_Pilot.zip' if hidden else 'CDO_Codabench_Multi_Pilot_v071.zip' if multi else 'CDO_Codabench_Private_Pilot_v07.zip')
-    path.write_bytes(zip_bytes(bundle))
+    if hidden:
+        write_new_private(path,zip_bytes(bundle))
+    else:
+        path.write_bytes(zip_bytes(bundle))
     if policy_output is not None:
         policy_path=Path(policy_output)
-        policy_path.parent.mkdir(parents=True,exist_ok=True)
-        policy_path.write_bytes(canonical(policy)+b'\n')
-        policy_path.chmod(0o600)
+        if hidden:
+            write_new_private(policy_path,canonical(policy)+b'\n')
+        else:
+            policy_path.parent.mkdir(parents=True,exist_ok=True)
+            policy_path.write_bytes(canonical(policy)+b'\n')
+            policy_path.chmod(0o600)
     print(path,flush=True)
     return path
 

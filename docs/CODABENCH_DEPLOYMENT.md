@@ -271,3 +271,29 @@ receive a verified platform cancellation callback; the cancel client is an
 available operator hook, not proof that platform-level cancellation is wired.
 The real Worker must pass a live UID/GID, replay, retry, cancel and resource
 acceptance test before public registration.
+
+## Deployment hardening: private host permissions
+
+The organizer may run with umask 077. The isolated runner explicitly sets
+only staged submission directories and per-node socket bind directories to
+0755 (socket 0666 in its single-node mount). The parent temporary roots stay
+0700; the submission does not receive any private dataset path or other node
+mount. Regression CI exercises hidden Docker execution with umask 077.
+Failed evaluations emit a fixed diagnostic category for private operational
+logs; no raw agent messages are returned to the platform.
+
+For hidden Bridge mode use a dedicated, non-symlink endpoint directory owned
+by the service account. If ingestion runs under a distinct host UID, the
+endpoint directory must have the approved ingestion GID and group traversal
+permission (e.g. 0750). No group write or other-user access is allowed. The
+service account must be able to assign that GID; the socket is explicitly
+assigned to it with mode 0660. This checks filesystem configuration, not the
+actual container-to-host mapping; verify the approved ingestion peer on the
+real Worker. Only mount the endpoint directory into the trusted ingestion
+container, never into agents or scoring.
+
+Hidden bundle output and optional policy output must be in owner-only
+out-of-repository directories; new archives are created atomically with mode
+0600. Do not upload the full hidden bundle as a public artifact: it includes
+private policy information for trusted ingestion/scoring. Use a persistent
+organizer key pair and distribute only the Starting Kit to participants.

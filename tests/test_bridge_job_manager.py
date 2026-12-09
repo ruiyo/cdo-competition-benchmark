@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'codabench'))
-from bridge import JobManager,Handler
+from bridge import JobManager,Handler,validate_endpoint_directory
 from contract import make_bridge_request,digest
 from multi_policy import DATASET,make_policy
 
@@ -59,6 +59,14 @@ def main():
         peer_a.close();peer_b.close()
 
     with tempfile.TemporaryDirectory(prefix='cdo-bridge-manager-') as tmp:
+        endpoint=Path(tmp)/'endpoint';endpoint.mkdir(mode=0o700)
+        validate_endpoint_directory(endpoint,os.geteuid(),os.getegid())
+        endpoint.chmod(0o770)
+        rejects(lambda:validate_endpoint_directory(endpoint,os.geteuid(),os.getegid()))
+        endpoint.chmod(0o700)
+        rejects(lambda:validate_endpoint_directory(endpoint,os.geteuid()+1,os.getegid()))
+        link=Path(tmp)/'endpoint-link';link.symlink_to(endpoint,target_is_directory=True)
+        rejects(lambda:validate_endpoint_directory(link,os.geteuid(),os.getegid()))
         store=Path(tmp)/'jobs'
         evaluator=FakeEvaluator()
         manager=JobManager(evaluator,store,max_concurrent_jobs=1)

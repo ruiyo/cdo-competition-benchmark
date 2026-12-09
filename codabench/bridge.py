@@ -301,6 +301,25 @@ class ThreadingUnixStreamServer(socketserver.ThreadingMixIn,socketserver.UnixStr
     block_on_close=False
 
 
+def validate_endpoint_directory(path,allowed_uid,allowed_gid):
+    """Check the dedicated host mount before exposing a hidden Bridge socket."""
+    path=Path(path).absolute()
+    require(path.is_dir() and not path.is_symlink() and path.resolve()==path,
+            'Use a dedicated non-symlink endpoint directory')
+    st=path.stat()
+    require(st.st_uid==os.geteuid() and stat.S_IMODE(st.st_mode)&0o027==0 and
+            stat.S_IMODE(st.st_mode)&0o700==0o700,
+            'Endpoint directory must be owned by the Bridge and not writable by other users')
+    if allowed_uid!=os.geteuid():
+        require(st.st_gid==allowed_gid and st.st_mode&0o010,
+                'Endpoint directory must be traversable by the approved ingestion group')
+    require(type(allowed_uid) is int and type(allowed_gid) is int and
+            0<=allowed_uid<2**32-1 and 0<=allowed_gid<2**32-1,
+            'Invalid ingestion UID/GID')
+    require(os.geteuid()==0 or allowed_gid in {os.getegid(),*os.getgroups()},
+            'Bridge service account cannot assign the approved socket group')
+
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--socket',type=Path,required=True)
@@ -316,15 +335,19 @@ def main():
     p.add_argument('--max-concurrent-jobs',type=int,default=1)
     a=p.parse_args()
     a.socket=a.socket.absolute()
-    require(a.socket.parent.is_dir() and not a.socket.exists(),
+    require(a.socket.parent.is_dir() and not a.socket.exists() and not a.socket.is_symlink(),
             'Use a new socket inside an admin-controlled directory')
     if a.dataset_mode=='hidden-private':
         require(a.allowed_uid is not None and a.allowed_gid is not None,
                 'Hidden Bridge mode requires approved ingestion UID and GID')
+        validate_endpoint_directory(a.socket.parent,a.allowed_uid,a.allowed_gid)
     evaluator=Evaluation(a)
     jobs=JobManager(evaluator,a.job_store_dir,a.max_concurrent_jobs)
     try:
         with ThreadingUnixStreamServer(str(a.socket),Handler) as server:
+            if a.dataset_mode=='hidden-private':
+                # Do not assume the service's primary group is the ingestion group.
+                os.chown(a.socket,-1,a.allowed_gid)
             os.chmod(a.socket,0o660)
             server.evaluator=evaluator
             server.jobs=jobs

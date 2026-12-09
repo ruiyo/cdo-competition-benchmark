@@ -13,6 +13,7 @@ on:
       - 'tests/test_source_compliance.py'
       - 'tests/test_hidden_dataset_provider.py'
       - 'tests/test_hidden_e2e.py'
+      - 'tests/test_private_mount_permissions.py'
       - 'tests/test_budget_caps.py'
       - 'tests/test_hidden_ranking.py'
       - 'tools/hidden_ranking.py'
@@ -63,6 +64,7 @@ jobs:
           python3 tests/test_source_compliance.py
           python3 tests/test_hidden_dataset_provider.py
           python3 tests/test_hidden_e2e.py
+          python3 tests/test_private_mount_permissions.py
           python3 tests/test_budget_caps.py
           python3 tests/test_hidden_ranking.py
           python3 tests/test_bridge_job_manager.py
@@ -77,11 +79,15 @@ jobs:
           docker build -f docker/codabench-adapter.Dockerfile -t cdo-codabench-adapter:0.7 .
       - name: Verify hidden provider through isolated Docker Agent execution
         shell: bash
-        run: CDO_HIDDEN_TEST_BACKEND=docker python3 tests/test_hidden_dataset_provider.py
+        run: |
+          umask 077
+          CDO_HIDDEN_TEST_BACKEND=docker python3 tests/test_hidden_dataset_provider.py
       - name: Hidden multi-case adapter and private baseline calibration (synthetic fixtures only)
         if: matrix.profile == 'single'
         shell: bash
-        run: CDO_HIDDEN_TEST_BACKEND=docker python3 tests/test_hidden_e2e.py
+        run: |
+          umask 077
+          CDO_HIDDEN_TEST_BACKEND=docker python3 tests/test_hidden_e2e.py
       - name: Generate pilot bundle and run isolated platform-shaped end-to-end tests
         shell: bash
         run: |

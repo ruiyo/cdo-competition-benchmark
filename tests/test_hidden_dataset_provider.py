@@ -148,6 +148,23 @@ def main():
             'cdo-codabench-adapter:0.7','2026-12-03 00:00:00',profile='hidden',
             policy_output=hidden_policy_path,plan_path=bundle_plan_path,nodes_json=bundle_nodes_path)
         assert hidden_policy_path.is_file() and hidden_policy_path.stat().st_mode&0o077==0
+        assert hidden_bundle.stat().st_mode&0o077==0
+        assert hidden_bundle.parent.stat().st_mode&0o077==0
+        def rejected_hidden_output(output,policy_output=None):
+            try:
+                build_public_bundle(output,root/'public-key.pem','cdo-codabench-adapter:0.7',
+                    '2026-12-03 00:00:00',profile='hidden',policy_output=policy_output,
+                    plan_path=bundle_plan_path,nodes_json=bundle_nodes_path)
+            except ValueError:
+                return
+            raise AssertionError('Unsafe hidden output accepted')
+        exposed=root/'exposed-output';exposed.mkdir(mode=0o755);exposed.chmod(0o755)
+        rejected_hidden_output(exposed)
+        rejected_hidden_output(ROOT/'unsafe-hidden-output')
+        rejected_hidden_output(hidden_bundle.parent)
+        rejected_hidden_output(root/'other-hidden-bundle',exposed/'policy.json')
+        link=root/'linked-output';link.symlink_to(exposed,target_is_directory=True)
+        rejected_hidden_output(link)
         subprocess.run([sys.executable,str(ROOT/'tests/codabench_privacy_test.py'),
                         '--bundle-dir',str(root/'hidden-bundle')],check=True)
         with zipfile.ZipFile(hidden_bundle) as z:

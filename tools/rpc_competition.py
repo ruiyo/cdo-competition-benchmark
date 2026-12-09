@@ -73,11 +73,16 @@ def stage_submission(root,target):
         dst=target/rel
         if stat.S_ISDIR(mode):
             dst.mkdir(mode=0o755,exist_ok=True)
+            dst.chmod(0o755)  # Docker runs as UID 65534, independent of host umask.
         else:
             require(stat.S_ISREG(mode),'Non-regular submission file')
             count+=1;total+=p.stat().st_size
             require(total<=MAX_SUBMISSION_BYTES and count<=2048,'Submission exceeds staging limits')
             dst.parent.mkdir(parents=True,exist_ok=True)
+            # Only staged submission directories are traversable, never the host private root.
+            for parent in dst.parents:
+                if parent==target: break
+                parent.chmod(0o755)
             shutil.copyfile(p,dst);dst.chmod(0o644)
     target.chmod(0o755)
 
@@ -277,6 +282,7 @@ async def private_endpoint(root,node):
     # Each container receives only its own isolated endpoint directory.
     path=root/str(node)
     path.mkdir(mode=0o755)
+    path.chmod(0o755)  # Per-node bind mount, not its private host parent.
     sock=path/'agent.sock'
     connected=asyncio.get_running_loop().create_future()
     server=None
@@ -433,6 +439,21 @@ def make_record(dataset,case,seed,plan,session,seconds,solutions):
             'cost_per_node':costs,'communication_cost_total':sum(costs),'communication_cost_mean':sum(costs)/n,
             'control_messages_per_node':[0]*n,'control_messages_total':0}
 
+def failure_code(message):
+    """Bounded organizer diagnostic category; never echo participant text."""
+    if message=='TIMEOUT': return 'timeout'
+    if re.fullmatch(r'Agent [0-9]+ exited before connecting',message): return 'agent_startup'
+    if re.fullmatch(r'Agent [0-9]+ exited with code -?[0-9]+',message): return 'agent_exit'
+    if re.fullmatch(r'Agent [0-9]+ exited without submitting a solution',message): return 'missing_solution'
+    if message=='FE overrun cap exceeded': return 'fe_cap'
+    if message=='C++ compilation failed; see compile.log': return 'compile'
+    if message.startswith('Docker cleanup not confirmed'): return 'cleanup'
+    if message in ('Local oracle returned an invalid value count',
+                   'Local oracle returned a non-finite or non-numeric value'):
+        return 'oracle_output'
+    return 'evaluation_error'
+
+
 def test(args,dataset=None,cancel_event=None):
     require(args.channel=='stdio' or args.backend=='docker','Unix channel is available only for isolated Docker agents')
     root,submission=load_submission(args.submission)
@@ -502,6 +523,8 @@ def test(args,dataset=None,cancel_event=None):
                         write_json(out/(stem+'.profile.json'),profile)
                     write_json(out/(stem+'.evaluation.json'),entry)
                     rows.append(entry)
+                    if entry['status']=='fail':
+                        print('CDO_EVALUATION_FAILURE code='+failure_code(entry.get('error','')),flush=True)
                     print(entry['status'].upper(),submission['algorithm_id'],stem,entry.get('error',entry.get('metrics')),flush=True)
         write_json(out/'runs.json',rows)
         fields=['algorithm_id','case','seed','status','fitness','disagreement','communication_cost_mean','communication_cost_total','fes_total','fes_overrun_max','elapsed_seconds','error']
@@ -516,6 +539,7 @@ def test(args,dataset=None,cancel_event=None):
                    'scientific_performance_validated':False})
         return 0 if ok else 1
     except Exception as e:
+        print('CDO_EVALUATION_FAILURE code='+failure_code(str(e)),flush=True)
         write_json(out/'summary.json',{'status':'fail','error':str(e),'trust_model':trust})
         raise
 
