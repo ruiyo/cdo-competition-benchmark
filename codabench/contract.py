@@ -295,7 +295,10 @@ def validate_receipt(envelope,policy,key):
     r=envelope['receipt']
     require(isinstance(r,dict),'Invalid receipt')
     signature(r,key,envelope['signature'])
-    require(set(r)=={'schema','status','policy_sha256','submission_sha256','algorithm_id','language','dataset','case','seed','fes_per_node','communication_events_total','communicated_population_total','communication_audit','source_review','metrics'},'Unexpected receipt fields')
+    base_fields={'schema','status','policy_sha256','submission_sha256','algorithm_id','language','dataset','case','seed','fes_per_node','communication_events_total','communicated_population_total','communication_audit','source_review','metrics'}
+    consensus_fields={'termination_reason','consensus_error','consensus_stable_checks','consensus_stop_round'}
+    expected=base_fields|(consensus_fields if policy['termination']=='consensus_or_budget' else set())
+    require(set(r)==expected,'Unexpected receipt fields')
     require(r['schema']==SCHEMA and r['status']=='pass' and r['policy_sha256']==digest(canonical(policy)),'Receipt policy mismatch')
     require(isinstance(r['submission_sha256'],str) and re.fullmatch(r'[a-f0-9]{64}',r['submission_sha256']),'Invalid submission digest')
     require(isinstance(r['algorithm_id'],str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}',r['algorithm_id']) and r['language'] in ('python','cpp'),'Invalid submission identity')
@@ -304,6 +307,23 @@ def validate_receipt(envelope,policy,key):
     require(isinstance(f,list) and len(f)==policy['nodes'] and all(type(x) is int and 0<x<2**31 for x in f),'Invalid evaluation counters')
     if policy['termination']=='budget':
         require(min(f)>=policy['max_fes_per_node'],'Budget not reached')
+    if policy['termination']=='consensus_or_budget':
+        reason=r['termination_reason'];error=r['consensus_error']
+        stable=r['consensus_stable_checks'];stop_round=r['consensus_stop_round']
+        require(reason in ('consensus','budget') and type(stable) is int and stable>=0,
+                'Invalid termination evidence')
+        require(error is None or (type(error) in (int,float) and math.isfinite(error) and error>=0),
+                'Invalid consensus error')
+        require(stop_round is None or (type(stop_round) is int and stop_round>0),
+                'Invalid consensus stop round')
+        if reason=='consensus':
+            require(error is not None and error<=policy['consensus_tolerance']
+                    and stable>=policy['consensus_stable_window'] and stop_round is not None,
+                    'Consensus termination threshold not demonstrated')
+        else:
+            require(min(f)>=policy['max_fes_per_node'] and stable<policy['consensus_stable_window']
+                    and stop_round is None,'Budget termination evidence mismatch')
+        if error is None: require(stable==0,'Stable checks require a measured consensus error')
     if 'max_fes_overrun_per_node' in policy:
         require(max(f)<=policy['max_fes_per_node']+policy['max_fes_overrun_per_node'],
                 'FE overrun cap exceeded')
@@ -315,4 +335,7 @@ def validate_receipt(envelope,policy,key):
     validate_communication_audit(r['communication_audit'],policy['nodes'],e)
     validate_source_review(r['source_review'])
     require(m['fes_total']==sum(f) and m['disagreement']>=0 and m['communication_cost_mean']==(e+p)/len(f),'Score/counter mismatch')
+    if policy['termination']=='consensus_or_budget' and r['termination_reason']=='consensus':
+        require(math.isclose(m['disagreement'],r['consensus_error'],rel_tol=1e-9,abs_tol=1e-10),
+                'Final solution disagreement differs from consensus stop check')
     return m

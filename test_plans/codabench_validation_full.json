@@ -39,7 +39,9 @@
     2027
   ],
   "max_fes_per_node": 40,
-  "termination": "budget",
+  "termination": "consensus_or_budget",
+  "consensus_tolerance": 0.001,
+  "consensus_stable_window": 3,
   "timeout_seconds": 90,
   "max_fes_overrun_per_node": 0
 }

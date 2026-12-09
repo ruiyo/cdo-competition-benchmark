@@ -112,7 +112,7 @@ public diagnostics leaderboard. The test phase accepts one chosen submission;
 raw logs, predictions and detailed test scores are hidden. Only organizers
 may inspect the test diagnostics until the official ranking rules are frozen.
 Do not submit benchmark configuration, global topology or evaluation results.
-No private test data or signing key is distributed in the Starting Kit.
+For consensus_or_budget plans, call Agent.check_consensus(x, round_id) at each completed optimizer iteration. The trusted evaluator returns only a stop boolean; it never exposes the global center or disagreement. Algorithms that do not call this optional API continue to the FE limit. No private test data or signing key is distributed in the Starting Kit.
 """
 
 
@@ -137,7 +137,7 @@ def build_dual(output, validation_public_key, test_public_key, image,
     validation_policy = make_policy(json.loads(plan_path.read_text()))
     require(not validation_policy['dataset']['id'].startswith('cdo-hidden-'),
             'Validation must use the public dataset')
-    require(validation_policy['termination']=='budget' and
+    require(validation_policy['termination'] in ('budget','consensus_or_budget') and
             'max_fes_overrun_per_node' in validation_policy,
             'Validation requires an explicitly capped FE plan')
     require(wait_seconds(validation_policy)+(600 if validation_execution_seconds>MAX_PHASE_SECONDS else 0)<=validation_execution_seconds,
@@ -160,7 +160,7 @@ def build_dual(output, validation_public_key, test_public_key, image,
             test_policy=json.loads(z.read('policy.json'))
             require(z.read('public.pem')==test_key,'Unexpected hidden verification key')
         base.pop('scoring.zip')
-        require(test_policy['termination']=='budget' and
+        require(test_policy['termination'] in ('budget','consensus_or_budget') and
                 'max_fes_overrun_per_node' in test_policy,
                 'Test requires an explicitly capped FE plan')
         require(wait_seconds(test_policy)+(600 if test_execution_seconds>MAX_PHASE_SECONDS else 0)<=test_execution_seconds,

@@ -120,8 +120,10 @@ def run(a, exact_budget=False):
         x=x_post
         sigma=float(np.clip(sigma*np.exp(R2*(np.linalg.norm(g)-1)),SIGMA_MIN,sigma_max))
         round_id+=1
-        # A complete round costs 5*34+2=172 local FEs. Preserve the contest's
-        # soft budget. No global consensus-based termination is accessible.
+        if a.termination=="consensus_or_budget" and a.check_consensus(x,round_id):
+            break
+        # The trusted stop check returns only a boolean; global candidates
+        # and disagreement remain inside the evaluator.
     a.finish(x)
 
 if __name__=="__main__":

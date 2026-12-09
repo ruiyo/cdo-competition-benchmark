@@ -143,6 +143,10 @@ int main(){
             --interval;no_improve_count=0;best_inv_fit=fit.minCoeff();
         }
         ++round;
+        if(a.termination=="consensus_or_budget"){
+            VectorXd center=x.colwise().mean();
+            if(a.check_consensus(cdo::Vector(center.data(),center.data()+center.size()),round))break;
+        }
         if(a.budget_reached()||(a.termination=="natural"&&external_v.array().abs().sum()<termination_threshold))break;
     }
     VectorXd center=x.colwise().mean();

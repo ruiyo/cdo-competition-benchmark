@@ -15,9 +15,14 @@ CASE_NODES={f'F{i}':20 if i<=8 else 40 if i<=16 or i>=25 else 81 for i in range(
 PLAN_FIELDS={'schema','dataset','cases','seeds','max_fes_per_node','termination','timeout_seconds'}
 RUNTIME={'backend':'docker','transport':'binary','channel':'unix'}
 ROW_FIELDS={'case','seed','fes_per_node','communication_events_total','communicated_population_total','communication_audit','metrics'}
+CONSENSUS_FIELDS={'consensus_tolerance','consensus_stable_window'}
+CONSENSUS_ROW_FIELDS={'termination_reason','consensus_error','consensus_stable_checks','consensus_stop_round'}
 
 def make_policy(plan,actual_nodes=None):
-    require(isinstance(plan,dict) and set(plan) in (PLAN_FIELDS,PLAN_FIELDS|{'max_fes_overrun_per_node'}) and plan['schema']=='cdo.test-plan.v1',
+    allowed={frozenset(PLAN_FIELDS),
+             frozenset(PLAN_FIELDS|{'max_fes_overrun_per_node'}),
+             frozenset(PLAN_FIELDS|CONSENSUS_FIELDS|{'max_fes_overrun_per_node'})}
+    require(isinstance(plan,dict) and frozenset(plan) in allowed and plan['schema']=='cdo.test-plan.v1',
             'Invalid test plan')
     dataset=plan['dataset']
     require(isinstance(dataset,dict) and set(dataset)=={'id','version'} and
@@ -36,10 +41,21 @@ def make_policy(plan,actual_nodes=None):
             'Invalid seed list')
     budget_limit=3000000
     require(type(plan['max_fes_per_node']) is int and 0<plan['max_fes_per_node']<=budget_limit and
-            plan['termination'] in ('budget','natural'),'Invalid FE budget or termination')
+            plan['termination'] in ('budget','natural','consensus_or_budget'),'Invalid FE budget or termination')
+    if plan['termination']=='consensus_or_budget':
+        require(CONSENSUS_FIELDS<=set(plan) and 'max_fes_overrun_per_node' in plan
+                and type(plan['consensus_tolerance']) in (int,float)
+                and math.isfinite(plan['consensus_tolerance'])
+                and 0<plan['consensus_tolerance']<=1e6
+                and type(plan['consensus_stable_window']) is int
+                and 1<=plan['consensus_stable_window']<=100,
+                'Invalid consensus stopping policy')
+    else:
+        require(not (CONSENSUS_FIELDS & set(plan)),
+                'Consensus fields require consensus_or_budget mode')
     if 'max_fes_overrun_per_node' in plan:
         cap=plan['max_fes_overrun_per_node']
-        require(plan['termination']=='budget' and type(cap) is int and
+        require(plan['termination'] in ('budget','consensus_or_budget') and type(cap) is int and
                 0<=cap<=plan['max_fes_per_node'] and plan['max_fes_per_node']+cap<2**31,
                 'Invalid FE overrun cap')
     if actual_nodes is None:
@@ -64,8 +80,8 @@ def make_policy(plan,actual_nodes=None):
 def validate_policy(policy):
     require(isinstance(policy,dict) and PLAN_FIELDS<=set(policy),'Invalid policy')
     plan={k:policy[k] for k in PLAN_FIELDS}
-    if 'max_fes_overrun_per_node' in policy:
-        plan['max_fes_overrun_per_node']=policy['max_fes_overrun_per_node']
+    for field in ('max_fes_overrun_per_node',*CONSENSUS_FIELDS):
+        if field in policy: plan[field]=policy[field]
     if 'nodes_by_case' in policy:
         actual_nodes=policy['nodes_by_case']
     else:
@@ -109,7 +125,8 @@ def score_columns(policy):
     return cols
 
 def check_row(row,policy):
-    require(isinstance(row,dict) and set(row)==ROW_FIELDS,'Invalid run fields')
+    expected=ROW_FIELDS|(CONSENSUS_ROW_FIELDS if policy['termination']=='consensus_or_budget' else set())
+    require(isinstance(row,dict) and set(row)==expected,'Invalid run fields')
     case=row['case'];seed=row['seed']
     require(isinstance(case,str) and case in policy['cases'] and type(seed) is int and seed in policy['seeds'],
             'Unexpected case or seed')
@@ -119,6 +136,23 @@ def check_row(row,policy):
             'Invalid per-node FE counts')
     if policy['termination']=='budget':
         require(min(f)>=policy['max_fes_per_node'],'Budget not reached')
+    if policy['termination']=='consensus_or_budget':
+        reason=row['termination_reason'];error=row['consensus_error']
+        stable=row['consensus_stable_checks'];stop_round=row['consensus_stop_round']
+        require(reason in ('consensus','budget') and type(stable) is int and stable>=0,
+                'Invalid termination evidence')
+        require(error is None or (type(error) in (int,float) and math.isfinite(error) and error>=0),
+                'Invalid consensus error')
+        require(stop_round is None or (type(stop_round) is int and stop_round>0),
+                'Invalid consensus stop round')
+        if reason=='consensus':
+            require(error is not None and error<=policy['consensus_tolerance']
+                    and stable>=policy['consensus_stable_window'] and stop_round is not None,
+                    'Consensus termination threshold not demonstrated')
+        else:
+            require(min(f)>=policy['max_fes_per_node'] and stable<policy['consensus_stable_window']
+                    and stop_round is None,'Budget termination evidence mismatch')
+        if error is None: require(stable==0,'Stable checks require a measured consensus error')
     if 'max_fes_overrun_per_node' in policy:
         require(max(f)<=policy['max_fes_per_node']+policy['max_fes_overrun_per_node'],
                 'FE overrun cap exceeded')
@@ -131,6 +165,9 @@ def check_row(row,policy):
     require(type(m['fes_total']) is int and m['fes_total']==sum(f),'FE sum mismatch')
     require(m['disagreement']>=0 and m['communication_cost_mean']==(e+p)/n,
             'Communication or consensus mismatch')
+    if policy['termination']=='consensus_or_budget' and row['termination_reason']=='consensus':
+        require(math.isclose(m['disagreement'],row['consensus_error'],rel_tol=1e-9,abs_tol=1e-10),
+                'Final solution disagreement differs from consensus stop check')
     return case,seed
 
 def aggregate(rows,policy):
@@ -169,15 +206,18 @@ def make_receipt(data,manifest,summary,records,policy):
         require(record['status']=='pass' and record['dataset']==policy['dataset'] and
                 record['algorithm_id']==manifest['algorithm_id'] and
                 record['trust_model']=='docker_isolated_prototype','Wrong run provenance')
-        rows.append({'case':record['case'],'seed':record['seed'],
-                     'fes_per_node':record['fes_per_node'],
-                     'communication_events_total':record['communication_events_total'],
-                     'communicated_population_total':record['communicated_population_total'],
-                     'communication_audit':record['communication_audit'],
-                     'metrics':{'fitness':record['metrics']['fitness'],
-                                'disagreement':record['metrics']['disagreement'],
-                                'communication_cost_mean':record['communication_cost_mean'],
-                                'fes_total':record['fes_total']}})
+        row={'case':record['case'],'seed':record['seed'],
+             'fes_per_node':record['fes_per_node'],
+             'communication_events_total':record['communication_events_total'],
+             'communicated_population_total':record['communicated_population_total'],
+             'communication_audit':record['communication_audit'],
+             'metrics':{'fitness':record['metrics']['fitness'],
+                        'disagreement':record['metrics']['disagreement'],
+                        'communication_cost_mean':record['communication_cost_mean'],
+                        'fes_total':record['fes_total']}}
+        if policy['termination']=='consensus_or_budget':
+            row.update({k:record[k] for k in CONSENSUS_ROW_FIELDS})
+        rows.append(row)
     scores=aggregate(rows,policy)
     head={'schema':policy.get('receipt_schema',SCHEMA),'status':'pass',
           'policy_sha256':digest(canonical(policy)),'submission_sha256':digest(data),
