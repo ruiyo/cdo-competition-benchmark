@@ -2,7 +2,10 @@
 """Regression tests for Bridge replay, idempotency and cancellation."""
 from __future__ import annotations
 import asyncio
+import os
+import socket
 import sys
+from types import SimpleNamespace
 import tempfile
 import threading
 import time
@@ -10,7 +13,7 @@ from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'codabench'))
-from bridge import JobManager
+from bridge import JobManager,Handler
 from contract import make_bridge_request,digest
 from multi_policy import DATASET,make_policy
 
@@ -42,6 +45,19 @@ class FakeEvaluator:
 
 
 def main():
+    # Verify the Linux Unix-socket peer credential check used by hidden mode.
+    assert hasattr(socket,'SO_PEERCRED')
+    peer_a,peer_b=socket.socketpair(socket.AF_UNIX,socket.SOCK_STREAM)
+    try:
+        handler=Handler.__new__(Handler)
+        handler.request=peer_a
+        handler.server=SimpleNamespace(allowed_uid=os.getuid(),allowed_gid=os.getgid())
+        handler.verify_peer()
+        handler.server.allowed_uid=os.getuid()+1
+        rejects(handler.verify_peer)
+    finally:
+        peer_a.close();peer_b.close()
+
     with tempfile.TemporaryDirectory(prefix='cdo-bridge-manager-') as tmp:
         store=Path(tmp)/'jobs'
         evaluator=FakeEvaluator()
@@ -103,7 +119,7 @@ def main():
         assert not thread.is_alive() and outcome==['cancelled']
         assert not slow_manager._cache_path(eval_meta['job_id']).exists()
 
-    print('BRIDGE_JOB_MANAGER_PASS replay=blocked idempotency=persistent cancel=cooperative peer_auth=SO_PEERCRED')
+    print('BRIDGE_JOB_MANAGER_PASS replay=blocked idempotency=persistent cancel=cooperative peer_auth=SO_PEERCRED_verified')
 
 
 if __name__=='__main__':

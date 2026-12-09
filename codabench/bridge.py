@@ -277,7 +277,7 @@ def main():
     p.add_argument('--dataset-mode',choices=('legacy2025','hidden-private'),default='legacy2025')
     p.add_argument('--private-provider-dir',type=Path,default=Path('/opt/cdo-private/provider'))
     p.add_argument('--private-data-dir',type=Path,default=Path('/var/lib/cdo-private'))
-    p.add_argument('--job-store-dir',type=Path,default=Path('/var/lib/cdo-private/jobs'))
+    p.add_argument('--job-store-dir',type=Path,default=Path('/var/lib/cdo-bridge-jobs'))
     p.add_argument('--allowed-uid',type=int)
     p.add_argument('--allowed-gid',type=int)
     p.add_argument('--max-concurrent-jobs',type=int,default=1)
