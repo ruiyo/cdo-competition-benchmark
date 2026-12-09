@@ -169,8 +169,9 @@ def main():
         assert bridge_evaluation.dataset.identity==ds.identity
         assert bridge_evaluation.policy['nodes']==4
         out=root/'private-report'
+        backend=os.environ.get('CDO_HIDDEN_TEST_BACKEND','process')
         args=argparse.Namespace(work=work,submission=ROOT/'examples/rpc_neighbor_search',
-             plan=plan_path,output=out,backend='process',transport='jsonl',channel='stdio')
+             plan=plan_path,output=out,backend=backend,transport='jsonl',channel='stdio')
         assert rpc_competition.test(args,dataset=ds)==0
         summary=json.loads((out/'summary.json').read_text())
         public_catalog=json.loads((out/'dataset.json').read_text())
@@ -226,7 +227,7 @@ def main():
             raise AssertionError('Leaky public catalog was accepted')
         except ValueError:
             pass
-    print('HIDDEN_DATASET_PROVIDER_PASS: private provider load, injected local-oracle execution, opaque catalog and score identifiers')
+    print('HIDDEN_DATASET_PROVIDER_PASS: private provider load, '+backend+' local-oracle execution, opaque catalog and score identifiers')
 
 if __name__=='__main__':
     main()

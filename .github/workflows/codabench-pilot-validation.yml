@@ -63,6 +63,9 @@ jobs:
           docker build -f docker/agent-python.Dockerfile -t cdo-agent-python:0.6.2 .
           docker build -f docker/agent-cpp.Dockerfile -t cdo-agent-cpp:0.6.2 .
           docker build -f docker/codabench-adapter.Dockerfile -t cdo-codabench-adapter:0.7 .
+      - name: Verify hidden provider through isolated Docker Agent execution
+        shell: bash
+        run: CDO_HIDDEN_TEST_BACKEND=docker python3 tests/test_hidden_dataset_provider.py
       - name: Generate pilot bundle and run isolated platform-shaped end-to-end tests
         shell: bash
         run: |
