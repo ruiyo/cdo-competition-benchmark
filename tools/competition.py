@@ -77,7 +77,8 @@ def load_plan(path, dataset):
     require(p.get('termination') in ('natural','budget','consensus_or_budget'), 'Invalid termination policy')
     consensus_fields={'consensus_tolerance','consensus_stable_window'}
     if p['termination']=='consensus_or_budget':
-        require(consensus_fields<=set(p) and type(p.get('consensus_tolerance')) in (int,float)
+        require(consensus_fields<=set(p) and 'max_fes_overrun_per_node' in p
+                and type(p.get('consensus_tolerance')) in (int,float)
                 and np.isfinite(p['consensus_tolerance']) and 0<p['consensus_tolerance']<=1e6
                 and type(p.get('consensus_stable_window')) is int
                 and 1<=p['consensus_stable_window']<=100,
