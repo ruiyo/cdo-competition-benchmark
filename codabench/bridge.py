@@ -70,7 +70,8 @@ class Evaluation:
             _,manifest=runner.load_submission(sub)
             frozen_plan=p/'plan.json';frozen_plan.write_bytes(canonical(self.plan))
             args=argparse.Namespace(submission=sub,work=self.args.work,plan=frozen_plan,
-                                    output=out,backend='docker',transport='binary',channel='unix')
+                                    output=out,backend='docker',transport='binary',channel='unix',
+                                    resource_labels=getattr(self,'resource_labels',()))
             require(runner.test(args,dataset=self.dataset,cancel_event=cancel_event)==0,
                     'Isolated run failed')
             summary=read_json(out/'summary.json')
@@ -84,7 +85,12 @@ class JobManager:
     def __init__(self,evaluator,store_dir,max_concurrent_jobs=1):
         require(type(max_concurrent_jobs) is int and 1<=max_concurrent_jobs<=4,
                 'Invalid Bridge concurrency')
+        self.scheduled=hasattr(evaluator,'cache_namespace')
+        require(not self.scheduled or max_concurrent_jobs==1,
+                'Scheduled Bridge accepts one distinct job at a time')
         raw=Path(store_dir)
+        if self.scheduled:
+            raw=raw/('completed-'+evaluator.cache_namespace)
         require(not raw.is_symlink(),'Bridge job store must not be a symlink')
         raw.mkdir(parents=True,exist_ok=True,mode=0o700)
         os.chmod(raw,0o700)
@@ -189,6 +195,8 @@ class JobManager:
         require(cached['schema']=='cdo.bridge.cache.v1' and
                 cached['job_id']==job_id and cached['payload_sha256']==payload_sha256,
                 'Bridge idempotency cache mismatch')
+        if self.scheduled:
+            self.evaluator.verify_cached(cached['evaluation'],payload_sha256)
         return cached['evaluation']
 
     def _write_cached(self,job_id,payload_sha256,evaluation):
@@ -214,6 +222,8 @@ class JobManager:
                 require(record['payload_sha256']==payload_sha256,'Bridge job ID collision')
                 owner=False
             else:
+                require(not self.scheduled or not self.active,
+                        'Scheduled Bridge busy; dispatch through the approved single-job queue')
                 record={'payload_sha256':payload_sha256,'cancel_event':threading.Event(),
                         'done':threading.Event(),'status':'running','evaluation':None}
                 self.active[job_id]=record
@@ -229,6 +239,8 @@ class JobManager:
                 if record['cancel_event'].is_set():
                     raise asyncio.CancelledError
                 evaluation=self.evaluator.evaluate(payload,record['cancel_event'])
+                if record['cancel_event'].is_set():
+                    raise asyncio.CancelledError
                 require(isinstance(evaluation,dict) and set(evaluation)=={'receipt','signature'},
                         'Evaluator returned an invalid signed receipt')
                 self._write_cached(job_id,payload_sha256,evaluation)
@@ -333,6 +345,8 @@ def main():
     p.add_argument('--allowed-uid',type=int)
     p.add_argument('--allowed-gid',type=int)
     p.add_argument('--max-concurrent-jobs',type=int,default=1)
+    p.add_argument('--pair-workers',type=int,default=0,help='Enable signed pair scheduling with 1–4 workers')
+    p.add_argument('--agent-slots',type=int,help='Operator allocated Agent/compile resource slots for this Bridge')
     a=p.parse_args()
     a.socket=a.socket.absolute()
     require(a.socket.parent.is_dir() and not a.socket.exists() and not a.socket.is_symlink(),
@@ -345,6 +359,14 @@ def main():
                 'Credential-bound Bridge requires both approved UID and GID')
         validate_endpoint_directory(a.socket.parent,a.allowed_uid,a.allowed_gid)
     evaluator=Evaluation(a)
+    if a.pair_workers:
+        from pair_scheduler import ScheduledEvaluation
+        require(a.agent_slots is not None and a.max_concurrent_jobs==1,
+                'Pair scheduling requires allocated slots and one submitted job at a time')
+        evaluator=ScheduledEvaluation(evaluator,lambda:Evaluation(a),
+                    a.job_store_dir/'pair-checkpoints',a.pair_workers,a.agent_slots)
+    else:
+        require(a.agent_slots is None,'Agent slots require pair scheduling')
     jobs=JobManager(evaluator,a.job_store_dir,a.max_concurrent_jobs)
     try:
         with ThreadingUnixStreamServer(str(a.socket),Handler) as server:

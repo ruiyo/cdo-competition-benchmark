@@ -86,7 +86,7 @@ def stage_submission(root,target):
             shutil.copyfile(p,dst);dst.chmod(0o644)
     target.chmod(0o755)
 
-def docker_limits(name,memory,pids,scratch):
+def docker_limits(name,memory,pids,scratch,resource_labels=()):
     return ['docker','run','--rm','--pull','never','-i','--name',name,
             '--network','none','--ipc','private','--read-only','--cap-drop','ALL',
             '--security-opt','no-new-privileges','--user','65534:65534',
@@ -94,12 +94,13 @@ def docker_limits(name,memory,pids,scratch):
             '--cpus','1','--ulimit','nofile=64:64',
             '--tmpfs',f'/tmp:rw,noexec,nosuid,nodev,size={scratch},mode=1777',
             '-e','OMP_NUM_THREADS=1','-e','OPENBLAS_NUM_THREADS=1',
-            '-e','MKL_NUM_THREADS=1','-e','NUMEXPR_NUM_THREADS=1']
+            '-e','MKL_NUM_THREADS=1','-e','NUMEXPR_NUM_THREADS=1',
+            *[v for label in resource_labels for v in ('--label',label)]]
 
-def command(backend,stage,submission,artifact,name,transport,socket_dir=None):
+def command(backend,stage,submission,artifact,name,transport,socket_dir=None,resource_labels=()):
     lang=submission['language']
     if backend=='docker':
-        prefix=docker_limits(name,'128m',32,'16m')+['-e','CDO_TRANSPORT='+transport,
+        prefix=docker_limits(name,'128m',32,'16m',resource_labels)+['-e','CDO_TRANSPORT='+transport,
             '--mount',f'type=bind,src={stage},dst=/submission,readonly',
             '--workdir','/submission']
         if lang=='python':
@@ -117,13 +118,13 @@ def command(backend,stage,submission,artifact,name,transport,socket_dir=None):
     if lang=='python': return [sys.executable,'-B','-u',str(stage/submission['entrypoint'])]
     return [str(artifact)]
 
-async def compile_cpp(stage,submission,temp,backend,log):
+async def compile_cpp(stage,submission,temp,backend,log,resource_labels=()):
     # The untrusted C++ source is compiled inside a separate restricted
     # container, never with an organizer-side compiler in Docker mode.
     build=temp/'build';build.mkdir(mode=0o777);build.chmod(0o777)
     name='cdo-build-'+uuid.uuid4().hex[:16]
     if backend=='docker':
-        cmd=docker_limits(name,'1g',64,'256m')+[
+        cmd=docker_limits(name,'1g',64,'256m',resource_labels)+[
             '--ulimit','fsize=33554432:33554432',
             '--mount',f'type=bind,src={stage},dst=/submission,readonly',
             '--mount',f'type=bind,src={build},dst=/output',
@@ -351,7 +352,7 @@ async def sample_host_memory(session):
             pass
         await asyncio.sleep(.5)
 
-async def execute(session,stage,submission,artifact,backend,logdir,timeout,transport,channel='stdio',cancel_event=None):
+async def execute(session,stage,submission,artifact,backend,logdir,timeout,transport,channel='stdio',cancel_event=None,resource_labels=()):
     procs=[];names=[];tasks=[];endpoints=[]
     token='cdo-'+uuid.uuid4().hex[:16]
     logdir.mkdir(parents=True,exist_ok=True)
@@ -367,7 +368,7 @@ async def execute(session,stage,submission,artifact,backend,logdir,timeout,trans
                 socket_dir,server,connected=await private_endpoint(Path(sockets.name),node)
                 endpoints.append((server,connected))
             if backend=='docker': names.append(name)
-            p=await asyncio.create_subprocess_exec(*command(backend,stage,submission,artifact,name,transport,socket_dir),
+            p=await asyncio.create_subprocess_exec(*command(backend,stage,submission,artifact,name,transport,socket_dir,resource_labels),
                   stdin=asyncio.subprocess.DEVNULL if sockets is not None else asyncio.subprocess.PIPE,
                   stdout=asyncio.subprocess.DEVNULL if sockets is not None else asyncio.subprocess.PIPE,
                   stderr=asyncio.subprocess.PIPE,limit=MAX_FRAME+1,cwd=stage,
@@ -457,6 +458,9 @@ def failure_code(message):
 def test(args,dataset=None,cancel_event=None):
     require(args.channel=='stdio' or args.backend=='docker','Unix channel is available only for isolated Docker agents')
     root,submission=load_submission(args.submission)
+    resource_labels=getattr(args,'resource_labels',())
+    require(all(re.fullmatch(r'cdo\.(scheduler|pair)=[a-f0-9]{64}',label) for label in resource_labels),
+            'Invalid trusted resource labels')
     # The public development default is unchanged. The trusted Bridge may inject
     # an organizer-only DatasetProvider loaded outside the public repository.
     dataset=dataset or Legacy2025Dataset(args.work.resolve()/'patched/Benchmarks')
@@ -483,7 +487,7 @@ def test(args,dataset=None,cancel_event=None):
             stage_submission(root,stage)
             source_review=scan_submission(stage)
             write_json(out/'source_review.json',source_review)
-            artifact=asyncio.run(compile_cpp(stage,submission,temp,args.backend,out/'compile.log')) if submission['language']=='cpp' else None
+            artifact=asyncio.run(compile_cpp(stage,submission,temp,args.backend,out/'compile.log',resource_labels)) if submission['language']=='cpp' else None
             for case in plan['cases']:
                 for seed in plan['seeds']:
                     if cancel_event is not None and cancel_event.is_set():
@@ -495,7 +499,7 @@ def test(args,dataset=None,cancel_event=None):
                     try:
                         oracle=validate_local_oracle(dataset.create_local_oracle(case),dataset.case_info(case))
                         session=Session(oracle,seed,plan['max_fes_per_node'],plan['termination'],plan.get('max_fes_overrun_per_node'))
-                        asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds'],args.transport,args.channel,cancel_event))
+                        asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds'],args.transport,args.channel,cancel_event,resource_labels))
                         record=make_record(dataset,case,seed,plan,session,time.monotonic()-start,out/(stem+'.csv'))
                         write_json(out/(stem+'.native.json'),record)
                         entry.update(evaluate(dataset,plan,case,seed,record,out/(stem+'.csv')))
