@@ -59,7 +59,7 @@ def main():
     assert len(score_columns(hidden_policy))==112
     assert all('qhidden' not in title+key for title,key,_ in score_columns(hidden_policy))
     rejects(lambda:make_policy({**hidden_plan,'cases':hidden_cases+['qhidden28']*5},
-                              {**hidden_nodes,'qhidden28':20},hidden=True))
+                              {**hidden_nodes,'qhidden28':20},))
     manifest={'algorithm_id':'test','language':'python'}
     summary={'status':'pass','dataset':policy['dataset'],'backend':'docker','transport':'binary','channel':'unix',
              'algorithm_id':'test','language':'python','passed_runs':8,'total_runs':8}
