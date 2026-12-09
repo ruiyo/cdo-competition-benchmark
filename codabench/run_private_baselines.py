@@ -11,13 +11,18 @@ import os
 from pathlib import Path
 import sys
 import statistics
+import subprocess
+import stat
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 sys.path.insert(0,str(ROOT/'codabench'))
 from bridge import Evaluation
-from build_bundle import make_submission
+from build_bundle import make_inner_submission
 from multi_policy import validate_evaluation
+from contract import digest,canonical,read_json,MAX_RECEIPT
+from rpc_competition import IMAGES
+from ranking_core import validate_study,build_reference,policy,rank,paired_diagnostics
 from standard_dataset import load_private_dataset
 
 
@@ -32,10 +37,44 @@ def write_private_json(path,obj):
     data=(json.dumps(obj,sort_keys=True,indent=2,allow_nan=False)+'\n').encode('utf-8')
     fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     try:
-        os.write(fd,data)
+        with os.fdopen(fd,'wb',closefd=False) as stream:
+            stream.write(data);stream.flush();os.fsync(stream.fileno())
     finally:
         os.close(fd)
     os.chmod(path,0o600)
+
+
+def private_directory(path):
+    path=Path(path)
+    require(not path.is_symlink(),'Checkpoint directory must not be a symlink')
+    path.mkdir(parents=True,exist_ok=True,mode=0o700)
+    path=path.resolve(strict=True)
+    require(ROOT not in path.parents and path!=ROOT and
+            stat.S_IMODE(path.stat().st_mode)&0o077==0,
+            'Checkpoint directory must be private and outside the repository')
+    return path
+
+
+def snapshot_digest(*roots):
+    entries=[]
+    for index,root in enumerate(roots):
+        for p in sorted(root.rglob('*')):
+            require(not p.is_symlink(),'Private input contains a symlink')
+            if p.is_file():
+                entries.append([index,p.relative_to(root).as_posix(),digest(p.read_bytes())])
+    return digest(canonical(entries))
+
+
+def runtime_provenance():
+    # Clean, committed evaluator and exact runtime image identities, not just tags.
+    def cmd(*args):
+        return subprocess.check_output(args,text=True,timeout=30).strip()
+    require(not cmd('git','-C',str(ROOT),'status','--porcelain','--untracked-files=normal'),
+            'Use a clean committed evaluator checkout')
+    return {'evaluator_commit':cmd('git','-C',str(ROOT),'rev-parse','HEAD'),
+            'image_ids':{k:cmd('docker','image','inspect','--format','{{.Id}}',v)
+                         for k,v in sorted(IMAGES.items())},
+            'runtime':{'backend':'docker','transport':'binary','channel':'unix'}}
 
 
 def parse_algorithm(value):
@@ -53,6 +92,8 @@ def main():
     p.add_argument('--public-key',type=Path,required=True)
     p.add_argument('--work',type=Path,default=ROOT/'work')
     p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--checkpoint-dir',type=Path,help='Owner-only directory for verified complete baseline receipts')
+    p.add_argument('--calibrate',action='store_true',help='Generate candidate-only frozen baseline scales and sensitivity rankings')
     p.add_argument('--algorithm',action='append',type=parse_algorithm,required=True,
                    help='Repeat NAME=SUBMISSION_DIRECTORY, e.g. CCSA-DES=baselines/ccsa_des_sdk')
     a=p.parse_args()
@@ -84,17 +125,36 @@ def main():
         private_data_dir=data_arg,plan=data_dir/'test_plan.json',work=Path(a.work).resolve(),
         key=private_key)
     evaluator=Evaluation(args)
+    require(evaluator.plan['termination']=='budget','Baseline study requires budget mode')
+    provenance=runtime_provenance()
+    private_snapshot=snapshot_digest(provider_dir,data_dir)
+    provenance['private_snapshot_sha256']=private_snapshot
+    checkpoint=private_directory(a.checkpoint_dir or output.parent/(output.stem+'-receipts'))
+    require(all(checkpoint!=p and p not in checkpoint.parents and checkpoint not in p.parents
+                for p in (provider_dir,data_dir)), 'Checkpoint storage must be separate from private inputs')
+    studies=[]
     per_algorithm={}
     per_case={}
     for display_name,submission_dir in a.algorithm:
         manifest=json.loads((submission_dir/'submission.json').read_text(encoding='utf-8'))
-        payload=make_submission(submission_dir)
-        envelope=evaluator.evaluate(payload)
+        payload=make_inner_submission(submission_dir)
+        binding=digest(canonical({'policy':evaluator.policy,'source':digest(payload),
+                                  'provenance':provenance,'verification_key':digest(public_key.read_bytes())}))
+        receipt_path=checkpoint/(binding+'.json')
+        require(not receipt_path.is_symlink(),'Unsafe checkpoint path')
+        if receipt_path.exists():
+            require(receipt_path.is_file() and receipt_path.stat().st_mode&0o077==0,'Unsafe checkpoint permissions')
+            envelope=read_json(receipt_path,MAX_RECEIPT)
+        else:
+            envelope=evaluator.evaluate(payload)
         aggregate=validate_evaluation(envelope,evaluator.policy,public_key)
         receipt=envelope['receipt']
-        require(receipt['algorithm_id']==manifest['algorithm_id'],'Baseline identity mismatch')
+        require(receipt['algorithm_id']==manifest['algorithm_id'] and receipt['submission_sha256']==digest(payload),'Baseline identity mismatch')
+        require(snapshot_digest(provider_dir,data_dir)==private_snapshot and runtime_provenance()=={k:v for k,v in provenance.items() if k!='private_snapshot_sha256'},'Private inputs or evaluator changed during study')
+        if not receipt_path.exists():
+            write_private_json(receipt_path,envelope)
         runs=[]
-        for row in receipt['runs']:
+        for row in receipt.get('runs',[receipt]):
             info=dataset.case_info(row['case'])
             item={'algorithm':display_name,'algorithm_id':manifest['algorithm_id'],
                   'case':row['case'],'family':info.get('family','unspecified'),
@@ -102,7 +162,10 @@ def main():
                   'fitness':row['metrics']['fitness'],
                   'disagreement':row['metrics']['disagreement'],
                   'communication_cost_mean':row['metrics']['communication_cost_mean'],
-                  'fes_total':row['metrics']['fes_total']}
+                  'fes_total':row['metrics']['fes_total'],
+                  'fes_per_node':row['fes_per_node'],
+                  'communication_events_total':row['communication_events_total'],
+                  'communicated_population_total':row['communicated_population_total']}
             runs.append(item)
             per_case.setdefault((row['case'],row['seed']),[]).append(item)
         family_summary={}
@@ -111,14 +174,25 @@ def main():
             family_summary[family]={
                 'case_count':len({r['case'] for r in group}),
                 'run_count':len(group),
-                'fitness_median':statistics.median(r['fitness'] for r in group),
-                'fitness_mean':statistics.fmean(r['fitness'] for r in group),
+                # No raw fitness averaging across differently scaled instances.
+                'per_case_fitness_median':{c:statistics.median(r['fitness'] for r in group if r['case']==c)
+                                           for c in sorted({r['case'] for r in group})},
                 'disagreement_mean':statistics.fmean(r['disagreement'] for r in group),
                 'communication_cost_mean':statistics.fmean(r['communication_cost_mean'] for r in group),
             }
+        study={'schema':'cdo.ranking-study.v1','algorithm_id':manifest['algorithm_id'],
+               'language':manifest['language'],'evaluator_commit':provenance['evaluator_commit'],
+               'source_sha256':digest(payload),'runtime':provenance['runtime'],'plan':evaluator.plan,
+               'nodes_by_case':{c:dataset.case_info(c)['nodes'] for c in evaluator.plan['cases']},
+               'runs':[{**{k:r[k] for k in ('case','seed','fitness','disagreement','communication_cost_mean','fes_per_node','fes_total','communication_events_total','communicated_population_total')},
+                        'fes_overrun_max':max(r['fes_per_node'])-evaluator.plan['max_fes_per_node']} for r in runs]}
+        studies.append(validate_study(study))
         per_algorithm[display_name]={
             'algorithm_id':manifest['algorithm_id'],
+            'submission_sha256':digest(payload),
             'run_count':len(runs),
+            'actual_fes_per_node_range':[min(min(r['fes_per_node']) for r in runs),max(max(r['fes_per_node']) for r in runs)],
+            'max_relative_fe_overrun':max(max(r['fes_per_node'])/evaluator.plan['max_fes_per_node']-1 for r in runs),
             'aggregate_score_keys':sorted(aggregate),
             'family_summary':family_summary,
             'runs':runs,
@@ -128,13 +202,19 @@ def main():
     for (case,seed),items in sorted(per_case.items()):
         ordered=sorted(items,key=lambda x:(x['fitness'],x['algorithm']))
         best=ordered[0]['fitness']
-        for rank,item in enumerate(ordered,1):
+        last=None;rank=0
+        for index,item in enumerate(ordered,1):
+            if last is None or item['fitness']!=last:
+                rank=index;last=item['fitness']
             comparisons.append({'case':case,'seed':seed,'algorithm':item['algorithm'],
                                 'rank_within_case_seed':rank,
-                                'relative_gap_to_best':(item['fitness']-best)/max(abs(best),1e-12)})
+                                'fitness_difference_to_best':item['fitness']-best})
     report={
         'schema':'cdo.hidden-baseline-comparison.v1',
         'dataset':dataset.identity,
+        'provenance':provenance,
+        'policy':evaluator.policy,
+        'policy_sha256':digest(canonical(evaluator.policy)),
         'algorithm_count':len(per_algorithm),
         'case_count':len(evaluator.policy['cases']),
         'seeds_per_case':len(evaluator.policy['seeds']),
@@ -142,8 +222,17 @@ def main():
         'per_algorithm':per_algorithm,
         'within_case_seed_comparisons':comparisons,
         'cross_family_raw_fitness_aggregation':False,
-        'interpretation':'Fitness is summarized within each hidden family and compared only within the same case/seed. Do not rank algorithms by a raw cross-family fitness average.',
+        'interpretation':'Fitness is summarized within each case and compared only within the same case/seed. Do not rank algorithms by a raw cross-family fitness average.',
     }
+    require(len({s['algorithm_id'] for s in studies})==len(studies),'Duplicate algorithm identities')
+    if a.calibrate:
+        reference=build_reference(studies)
+        report['candidate_calibration']={'reference':reference,
+            'sensitivity':[rank(studies,reference,policy(t,w)) for t in (1e-3,1e-5,1e-7) for w in (.8,.95)],
+            'paired_diagnostics':paired_diagnostics(studies),'official_ranking_defined':False,
+            'budget_fairness_review_required':any(a['max_relative_fe_overrun']>.01 for a in per_algorithm.values()),
+            'budget_review_threshold_provisional':.01}
+    report['official_ranking_defined']=False
     write_private_json(output,report)
     print('PRIVATE_HIDDEN_BASELINES_PASS algorithms={} cases={} paired_runs_per_algorithm={} report_written_owner_only'.format(
         len(per_algorithm),len(evaluator.policy['cases']),len(evaluator.policy['cases'])*len(evaluator.policy['seeds'])),flush=True)

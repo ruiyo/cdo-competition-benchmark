@@ -93,6 +93,24 @@ def read_archive(path):
     require(0<len(data)<=MAX_ZIP,'Archive size exceeds limit')
     return data
 
+def unwrap_submission(data):
+    """Return the exact inner ZIP bytes used for Bridge job/receipt identity."""
+    import io
+    require(0<len(data)<=MAX_ZIP,'Outer archive size exceeds limit')
+    with zipfile.ZipFile(io.BytesIO(data),'r') as archive:
+        entries=archive.infolist()
+        require(len(entries)==1,'Outer ZIP must contain only submission.zip')
+        info=entries[0]
+        require(info.orig_filename==info.filename=='submission.zip' and not info.is_dir()
+                and not info.flag_bits&1
+                and stat.S_IFMT(info.external_attr>>16) in (0,stat.S_IFREG)
+                and info.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED)
+                and 0<info.file_size<=MAX_ZIP,'Invalid outer submission entry')
+        with archive.open(info) as stream:
+            inner=stream.read(MAX_ZIP+1)
+        require(len(inner)==info.file_size and len(inner)<=MAX_ZIP,'Invalid inner archive length')
+    return inner
+
 def safe_extract(data,target):
     """Bound both compressed and expanded bytes; validate before copying."""
     import io

@@ -151,3 +151,47 @@ ingestion UID/GID. The current concurrency default is one active optimizer
 job; the threaded server exists so cancellation and duplicate retries can be
 handled while a job is running. Platform cancellation callbacks and the
 production Worker UID/GID still require live operator integration.
+
+
+## 10. Stage-two baseline study and candidate calibration
+
+The organizer CLI accepts `--calibrate` for the two designated baseline IDs
+(`masoie_sdk` and `ccsa_des_sdk`). It passes the **inner** submission archive to
+the Bridge, verifies its signed receipt and source digest, then validates every
+case/seed and the evaluator-owned FE and communication counters. Each complete
+baseline receipt is checkpointed in an owner-only directory outside the public
+repository and outside the provider/data directories. Reusing the checkpoint
+requires identical policy, private input snapshot, committed evaluator, runtime
+image identities, submission archive and verification key. A partial baseline
+matrix is not a valid checkpoint. Retain the same directory for retries; use a
+new report path. A clean committed checkout is required.
+
+Run on the approved trusted Linux/Docker host, with prepared MASOIE source:
+
+    python3 codabench/run_private_baselines.py \\
+      --provider-dir /opt/cdo-private/provider \\
+      --data-dir /var/lib/cdo-private \\
+      --private-key /opt/cdo-keys/private.pem \\
+      --public-key /opt/cdo-keys/public.pem \\
+      --algorithm CCSA-DES=baselines/ccsa_des_sdk \\
+      --algorithm MASOIE=work/submissions/masoie_sdk \\
+      --checkpoint-dir /var/lib/cdo-studies/receipts \\
+      --output /var/lib/cdo-studies/baselines-v1.json --calibrate
+
+The candidate-only reference library uses case-specific baseline medians and
+six provisional consensus/fitness weight settings from ranking_core. Raw
+fitness values are never averaged across different cases. The report records
+actual FE ranges and flags a provisional >1% budget overshoot for fairness
+review. The 2,000-FE smoke threshold is not a fair formal budget by itself:
+CCSA-DES advances by 172 FEs per round, while MASOIE uses population batches.
+Do not treat candidate ranks as official results until the budget policy is
+approved and the real hidden baseline matrix is completed.
+
+Public CI uses only synthetic provider fixtures. It tests a four-run hidden
+multi-case round through packaged ingestion, credential-checked Unix Bridge,
+Docker agents, receipt verification and packaged scoring, plus both actual
+baseline SDK packages on the synthetic provider. The organizer cancel client
+unwraps the outer archive before deriving the job identity, matching ingestion.
+The actual hidden test pack, checkpoints and detailed results must never be
+uploaded to public GitHub Actions artifacts. Production Worker approval and
+platform cancellation integration remain required.

@@ -12,6 +12,8 @@ on:
       - 'tools/validate_private_dataset.py'
       - 'tests/test_source_compliance.py'
       - 'tests/test_hidden_dataset_provider.py'
+      - 'tests/test_hidden_e2e.py'
+      - 'tools/ranking_core.py'
       - 'tests/test_bridge_job_manager.py'
       - 'tools/agent_protocol.py'
       - 'tools/standard_*.py'
@@ -56,6 +58,7 @@ jobs:
           python3 tests/codabench_multi_test.py
           python3 tests/test_source_compliance.py
           python3 tests/test_hidden_dataset_provider.py
+          python3 tests/test_hidden_e2e.py
           python3 tests/test_bridge_job_manager.py
           python3 tools/prepare.py
           python3 tools/audit.py
@@ -69,6 +72,10 @@ jobs:
       - name: Verify hidden provider through isolated Docker Agent execution
         shell: bash
         run: CDO_HIDDEN_TEST_BACKEND=docker python3 tests/test_hidden_dataset_provider.py
+      - name: Hidden multi-case adapter and private baseline calibration (synthetic fixtures only)
+        if: matrix.profile == 'single'
+        shell: bash
+        run: CDO_HIDDEN_TEST_BACKEND=docker python3 tests/test_hidden_e2e.py
       - name: Generate pilot bundle and run isolated platform-shaped end-to-end tests
         shell: bash
         run: |

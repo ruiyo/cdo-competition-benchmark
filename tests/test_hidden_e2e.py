@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Synthetic hidden multi-case end-to-end test; never uses real hidden data."""
+from __future__ import annotations
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import zipfile
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(ROOT/'codabench'),str(ROOT/'tools')]
+import bridge
+from build_bundle import build,make_submission,make_inner_submission,zip_bytes
+from contract import unwrap_submission,canonical,digest,read_json,require
+from multi_policy import validate_evaluation
+from test_hidden_dataset_provider import PROVIDER
+
+def reject(fn):
+    try: fn()
+    except (ValueError,zipfile.BadZipFile): return
+    raise AssertionError('Malformed outer archive accepted')
+
+def main():
+    example=ROOT/'examples/rpc_neighbor_search'
+    outer=make_submission(example)
+    inner=make_inner_submission(example)
+    assert unwrap_submission(outer)==inner
+    reject(lambda:unwrap_submission(inner))
+    reject(lambda:unwrap_submission(zip_bytes({'submission.zip':inner,'extra':b'x'})))
+    reject(lambda:unwrap_submission(zip_bytes({'wrong.zip':inner})))
+    if os.environ.get('CDO_HIDDEN_TEST_BACKEND')!='docker':
+        print('SUBMISSION_WRAPPER_IDENTITY_PASS')
+        return
+    with tempfile.TemporaryDirectory(prefix='cdo-hidden-e2e-') as tmp:
+        r=Path(tmp)
+        provider=r/'provider';data=r/'data'
+        provider.mkdir(mode=0o700);data.mkdir(mode=0o700)
+        def private(path,raw):
+            path.write_bytes(raw);path.chmod(0o600)
+        code=PROVIDER.replace("if case!='HIDDEN_FUNCTION_01':",
+            "if case not in ('HIDDEN_FUNCTION_01','HIDDEN_FUNCTION_02'):")
+        code=code.replace('self.d=2','self.d=100').replace("'dimension':2","'dimension':100")
+        private(provider/'cdo_private_dataset.py',code.encode())
+        private(data/'secret_seed.txt',b'0.37')
+        cases=['HIDDEN_FUNCTION_01','HIDDEN_FUNCTION_02']
+        seeds=[987654321,987654322]
+        plan={'schema':'cdo.test-plan.v1','dataset':{'id':'cdo-hidden-smoke','version':'private-test-1'},
+              'cases':cases,'seeds':seeds,'max_fes_per_node':4,'termination':'budget','timeout_seconds':45}
+        private(data/'test_plan.json',canonical(plan))
+        private(data/'nodes.json',canonical({c:4 for c in cases}))
+        key=r/'private.pem';pub=r/'public.pem'
+        subprocess.run(['openssl','genpkey','-algorithm','Ed25519','-out',str(key)],check=True)
+        key.chmod(0o600)
+        subprocess.run(['openssl','pkey','-in',str(key),'-pubout','-out',str(pub)],check=True)
+        bundle=build(r/'bundle',pub,'cdo-codabench-adapter:0.7','2026-12-03 00:00:00',
+                     profile='hidden',plan_path=data/'test_plan.json',nodes_json=data/'nodes.json')
+        for kind in ('ingestion','scoring'):
+            with zipfile.ZipFile(bundle) as z:
+                with zipfile.ZipFile(io.BytesIO(z.read(kind+'.zip'))) as program:
+                    program.extractall(r/kind)
+        work=r/'work';work.mkdir()
+        import argparse
+        evaluator=bridge.Evaluation(argparse.Namespace(dataset_mode='hidden-private',
+            private_data_dir=data,private_provider_dir=provider,plan=data/'test_plan.json',
+            work=work,key=key))
+        jobs=bridge.JobManager(evaluator,r/'jobs')
+        sock=r/'evaluate.sock'
+        with bridge.ThreadingUnixStreamServer(str(sock),bridge.Handler) as server:
+            server.jobs=jobs;server.allowed_uid=os.getuid();server.allowed_gid=os.getgid()
+            thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
+            try:
+                outer_path=r/'submission-outer.zip';outer_path.write_bytes(outer)
+                ingest_input=r/'submission';ingest_input.mkdir()
+                (ingest_input/'submission.zip').write_bytes(inner)
+                def invoke_ingestion(out):
+                    subprocess.run([sys.executable,str(r/'ingestion/ingestion.py'),
+                        '--submission',str(ingest_input),'--output',str(out),
+                        '--program',str(r/'ingestion'),'--socket',str(sock)],check=True,timeout=300)
+                    return read_json(out/'evaluation.json')
+                receipt=invoke_ingestion(r/'prediction')
+                metrics=validate_evaluation(receipt,evaluator.policy,pub)
+                assert len(receipt['receipt']['runs'])==4
+                assert receipt['receipt']['submission_sha256']==digest(inner)
+                assert all(row['metrics']['fes_total']==16 for row in receipt['receipt']['runs'])
+                assert invoke_ingestion(r/'prediction-retry')==receipt
+                subprocess.run([sys.executable,str(r/'scoring/scoring.py'),
+                    '--input',str(r/'prediction'),'--output',str(r/'score'),
+                    '--program',str(r/'scoring')],check=True,timeout=30)
+                assert read_json(r/'score/scores.json')==metrics
+                for report in (r/'score').glob('*.json'):
+                    raw=report.read_text()
+                    assert all(c not in raw for c in cases)
+                    assert all(str(s) not in raw for s in seeds)
+                result=subprocess.check_output([sys.executable,str(ROOT/'codabench/cancel_bridge_job.py'),
+                    '--submission',str(outer_path),'--program',str(r/'ingestion'),
+                    '--socket',str(sock)],text=True,timeout=20)
+                assert 'ALREADY_COMPLETED True' in result and 'JOB_FOUND True' in result
+            finally:
+                server.shutdown();thread.join(timeout=5)
+        # Exercise the actual designated SDK baseline packages, not fake scores.
+        # Tiny synthetic budgets intentionally allow overshoots; this is a pipeline test.
+        args=[sys.executable,str(ROOT/'codabench/run_private_baselines.py'),
+              '--provider-dir',str(provider),'--data-dir',str(data),
+              '--private-key',str(key),'--public-key',str(pub),
+              '--work',str(work),'--checkpoint-dir',str(r/'baseline-checkpoints'),
+              '--algorithm','CCSA-DES='+str(ROOT/'baselines/ccsa_des_sdk'),
+              '--algorithm','MASOIE='+str(ROOT/'work/submissions/masoie_sdk'),'--calibrate']
+        subprocess.run(args+['--output',str(r/'baselines.json')],check=True,timeout=480)
+        result=read_json(r/'baselines.json',limit=8*1024*1024)
+        assert result['paired_runs_per_algorithm']==4 and result['algorithm_count']==2
+        assert result['official_ranking_defined'] is False
+        assert len(result['candidate_calibration']['sensitivity'])==6
+        assert result['candidate_calibration']['budget_fairness_review_required'] is True
+        assert len(list((r/'baseline-checkpoints').glob('*.json')))==2
+        subprocess.run(args+['--output',str(r/'baselines-retry.json')],check=True,timeout=90)
+        assert read_json(r/'baselines-retry.json',limit=8*1024*1024)==result
+    print('HIDDEN_MULTI_E2E_PASS cases=2 seeds=2 signed_runs=4 retry=verified cancel_identity=verified')
+    print('PRIVATE_BASELINE_CALIBRATION_PASS synthetic_runs=8 candidate_policies=6 checkpoint_retry=verified')
+
+if __name__=='__main__':main()

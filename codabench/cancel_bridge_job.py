@@ -3,7 +3,7 @@
 import argparse
 import socket
 from pathlib import Path
-from contract import MAX_METADATA,MAX_RECEIPT,canonical,decode,read_archive,read_json,receive,send,make_bridge_request,require
+from contract import MAX_METADATA,MAX_RECEIPT,canonical,decode,read_archive,read_json,receive,send,make_bridge_request,require,unwrap_submission
 
 
 def main():
@@ -14,7 +14,7 @@ def main():
                    help='Organizer-side ingestion program directory containing policy.json')
     p.add_argument('--socket',type=Path,default=Path('/run/cdo-pilot/evaluate.sock'))
     a=p.parse_args()
-    data=read_archive(a.submission)
+    data=unwrap_submission(read_archive(a.submission))
     policy=read_json(a.program/'policy.json')
     metadata=make_bridge_request('cancel',policy,data)
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as sock:

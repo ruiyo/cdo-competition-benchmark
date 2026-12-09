@@ -26,7 +26,7 @@ def zip_bytes(files):
             z.writestr(info,data)
     return buf.getvalue()
 
-def make_submission(root):
+def make_inner_submission(root):
     files={}; total=0
     require(root.is_dir() and not root.is_symlink(),'Expected a submission directory')
     for path in sorted(root.rglob('*')):
@@ -40,7 +40,10 @@ def make_submission(root):
     inner=zip_bytes(files)
     import tempfile
     with tempfile.TemporaryDirectory() as tmp: safe_extract(inner,Path(tmp)/'check')
-    return zip_bytes({'submission.zip':inner})
+    return inner
+
+def make_submission(root):
+    return zip_bytes({'submission.zip':make_inner_submission(root)})
 
 def logo():
     # A simple node/edge mark required by the bundle format.
