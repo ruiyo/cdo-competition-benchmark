@@ -68,6 +68,23 @@ def main():
     ]:
         bad_study=copy.deepcopy(a);mutation(bad_study)
         rejects(lambda:validate_study(bad_study))
+    # The strict-budget engineering pair is distinct from the legacy references.
+    exact=[]
+    for source,ident in ((a,'masoie_exact_sdk'),(b,'ccsa_des_exact_sdk')):
+        item=copy.deepcopy(source);item['algorithm_id']=ident
+        item['plan']['max_fes_overrun_per_node']=0
+        for row in item['runs']:
+            n=len(row['fes_per_node']);row['fes_per_node']=[100]*n
+            row['fes_total']=100*n;row['fes_overrun_max']=0
+        exact.append(item)
+    exact_ref=build_reference(exact)
+    assert exact_ref['plan']['max_fes_overrun_per_node']==0
+    assert {x['algorithm_id'] for x in exact_ref['references']}=={'masoie_exact_sdk','ccsa_des_exact_sdk'}
+    assert not exact_ref['official_ranking_defined']
+    rejects(lambda:build_reference([a,exact[1]]))
+    uncapped=copy.deepcopy(exact)
+    for x in uncapped:x['plan'].pop('max_fes_overrun_per_node')
+    rejects(lambda:build_reference(uncapped))
     mismatched=copy.deepcopy(b);mismatched['evaluator_commit']='c'*40
     rejects(lambda:build_reference([a,mismatched]))
     rejects(lambda:rank([a,a],ref,p))

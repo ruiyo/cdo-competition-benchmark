@@ -59,8 +59,14 @@ def descriptive(values):
             'min':min(values),'max':max(values),'n':len(values)}
 
 def build_reference(studies):
-    require(len(studies)==2 and {s['algorithm_id'] for s in studies}=={'masoie_sdk','ccsa_des_sdk'},'Exactly two distinct designated baseline studies required')
+    ids={s['algorithm_id'] for s in studies}
+    soft={'masoie_sdk','ccsa_des_sdk'}
+    exact={'masoie_exact_sdk','ccsa_des_exact_sdk'}
+    require(len(studies)==2 and ids in (soft,exact),'Exactly one matched pair of designated baseline studies required')
     for s in studies: validate_study(s)
+    if ids==exact:
+        require(all(s['plan'].get('max_fes_overrun_per_node')==0 for s in studies),
+                'Exact-budget baseline references require zero FE overrun cap')
     a,b=sorted(studies,key=lambda s:s['algorithm_id']);compatible(a,b)
     anchors={}
     for c in a['plan']['cases']:
