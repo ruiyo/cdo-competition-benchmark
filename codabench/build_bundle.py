@@ -223,10 +223,23 @@ def main():
     p.add_argument('--image',default='cdo-codabench-adapter:0.7')
     p.add_argument('--start',default='2026-12-03 00:00:00')
     p.add_argument('--queue',help='Admin-approved queue vhost, not a name')
-    p.add_argument('--profile',choices=('single','multi','hidden'),default='single')
+    p.add_argument('--profile',choices=('single','multi','hidden','dual'),default='single')
     p.add_argument('--policy-output',type=Path,help='Optional organizer-only policy path; never place this in a public artifact')
     p.add_argument('--plan',type=Path,help='Organizer-private hidden plan; required for hidden profile')
     p.add_argument('--nodes-json',type=Path,help='Organizer-private case-to-node-count map; required for hidden profile')
+    p.add_argument('--validation-public-key',type=Path,help='Distinct persistent validation verification key (dual)')
+    p.add_argument('--validation-plan',type=Path,help='Optional public validation plan (dual)')
+    p.add_argument('--validation-end',help='Validation closing time UTC (dual)')
+    p.add_argument('--test-start',help='Hidden test opening time UTC (dual)')
+    p.add_argument('--test-end',help='Hidden test closing time UTC (dual)')
     a=p.parse_args()
+    if a.profile=='dual':
+        from build_dual_bundle import build_dual
+        require(a.policy_output is None,'Dual uses two embedded policies; use deployment preflight for their fingerprints')
+        return build_dual(a.output,a.validation_public_key,a.public_key,a.image,a.start,
+                          a.validation_end,a.test_start,a.test_end,a.plan,a.nodes_json,
+                          validation_plan=a.validation_plan,queue=a.queue)
+    require(not any((a.validation_public_key,a.validation_plan,a.validation_end,a.test_start,a.test_end)),
+            'Dual options require --profile dual')
     build(a.output,a.public_key,a.image,a.start,a.queue,a.profile,a.policy_output,a.plan,a.nodes_json)
 if __name__=='__main__': main()

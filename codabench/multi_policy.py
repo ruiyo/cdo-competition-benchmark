@@ -28,7 +28,7 @@ def make_policy(plan,actual_nodes=None):
     if not hidden:
         require(dataset==DATASET,'Unsupported public dataset version')
     cases=plan['cases'];seeds=plan['seeds']
-    require(isinstance(cases,list) and 1<=len(cases)<=(12 if hidden else 4) and
+    require(isinstance(cases,list) and 1<=len(cases)<=(12 if hidden else 28) and
             all(isinstance(c,str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,63}',c) for c in cases) and
             len(set(cases))==len(cases),'Invalid case list')
     require(isinstance(seeds,list) and 1<=len(seeds)<=(3 if hidden else 2) and

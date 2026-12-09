@@ -9,6 +9,7 @@ def main():
     p.add_argument('--input',type=Path,default=Path('/app/input/res'))
     p.add_argument('--output',type=Path,default=Path('/app/output'))
     p.add_argument('--program',type=Path,default=Path('/app/program'))
+    p.add_argument('--score-phase',choices=('validation','test'),help='Fixed organizer-owned dual-phase score namespace')
     a=p.parse_args()
     a.output.mkdir(parents=True,exist_ok=True)
     scores=a.output/'scores.json'
@@ -22,6 +23,9 @@ def main():
     receipt=envelope['receipt']
     runs=receipt['runs'] if 'runs' in receipt else [receipt]
     hidden=receipt['dataset']['id'].startswith('cdo-hidden-')
+    if a.score_phase is not None:
+        require((a.score_phase=='test')==hidden,'Score phase does not match dataset policy')
+        m={a.score_phase+'_'+k:v for k,v in m.items()}
     if hidden:
         audit_runs=[{'run_index':i+1,'audit':r['communication_audit']} for i,r in enumerate(runs)]
         hub_flags=[{'run_index':i+1,
