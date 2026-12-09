@@ -69,8 +69,13 @@ def main():
         settings=argparse.Namespace(dataset_mode='hidden-private',
             private_data_dir=data,private_provider_dir=provider,plan=data/'test_plan.json',
             work=work,key=key)
-        evaluator=ScheduledEvaluation(bridge.Evaluation(settings),lambda:bridge.Evaluation(settings),
-                                     r/'pair-cache',2,16)
+        from run_scale_study import Observer
+        observer=Observer()
+        def measured_worker():
+            worker=bridge.Evaluation(settings)
+            worker._profile_observer=observer
+            return worker
+        evaluator=ScheduledEvaluation(measured_worker(),measured_worker,r/'pair-cache',2,16)
         jobs=bridge.JobManager(evaluator,r/'jobs')
         sock=r/'evaluate.sock'
         with bridge.ThreadingUnixStreamServer(str(sock),bridge.Handler) as server:
@@ -90,6 +95,8 @@ def main():
                 assert len(receipt['receipt']['runs'])==4
                 assert receipt['receipt']['submission_sha256']==digest(inner)
                 assert all(row['metrics']['fes_total']==16 for row in receipt['receipt']['runs'])
+                assert len(observer.observations)==4
+                assert sum(x['fes_total'] for x in observer.observations)==64
                 assert invoke_ingestion(r/'prediction-retry')==receipt
                 pair_files=list(evaluator.directory.glob('*.json'))
                 assert len(pair_files)==4
@@ -98,6 +105,7 @@ def main():
                 for cached in jobs.store_dir.glob('*.json'):
                     if cached.name!='nonce-cache.json':cached.unlink()
                 assert invoke_ingestion(r/'prediction-resume')==receipt
+                assert len(observer.observations)==4  # cached pairs are not fresh observations
                 assert all(p.read_bytes()==v for p,v in before_pairs.items())
                 subprocess.run([sys.executable,str(r/'scoring/scoring.py'),
                     '--input',str(r/'prediction'),'--output',str(r/'score'),
