@@ -261,7 +261,8 @@ Python 使用 `from cdo_agent import Agent`，C++ 使用 `#include "cdo_agent.hp
 | `max_fes` | 当前节点的函数评价预算阈值 |
 | `fes` | 当前节点已完成的函数评价次数 |
 | `sent_events` / `sent_individuals` | 已计费的发送事件数及发送向量数 |
-| `termination` | 组织者指定的终止模式 |
+| `termination` | `budget`、`natural` 或 `consensus_or_budget` |
+| `consensus_tolerance` / `consensus_stable_window` | 共识提前停止阈值与连续稳定检查轮数（仅共识模式提供） |
 
 ### 3.2 局部评价与通信
 
@@ -274,7 +275,8 @@ Python 使用 `from cdo_agent import Agent`，C++ 使用 `#include "cdo_agent.hp
 | `a.receive(peer=None, tag=None, block=True)` | 阻塞或非阻塞接收符合条件的消息 |
 | `a.poll(peer=None, tag=None)` | 非阻塞接收 |
 | `a.status()` | 查询当前计数和预算状态 |
-| `a.budget_reached` | 是否达到 FE 阈值；C++ 对应方法 `budget_reached()` |
+| `a.budget_reached` | 是否达到 FE 阈值或收到共识停止信号；C++ 对应方法 `budget_reached()` |
+| `a.check_consensus(x, round_id)` | 在迭代边界报告本节点候选解；只返回是否停止，不返回全局均值或共识误差 |
 | `a.finish(x)` | 提交本节点最终解，不增加 FE |
 
 其中 `x` 为长度 D 的向量，`X` 为形状 P×D 的批量向量。目标函数评价及最终解要求有限实数且位于搜索边界内；单批最多2048个向量，同时受2 MiB 协议帧限制。通信向量必须维度正确且数值有限，可以用于交换搜索状态，不要求其位于决策边界内。`tag` 为非负32位有符号整数范围内的消息标记。
@@ -387,7 +389,7 @@ print(dataset.public_catalog())
 }
 ```
 
-本地通用评测器依次执行问题与随机种子的笛卡尔积，每次运行独立初始化。`budget` 模式要求所有节点达到阈值，`natural` 模式允许算法满足自身终止条件后提前结束，但每个节点仍须至少完成一次有效评价并提交解。
+本地通用评测器依次执行问题与随机种子的笛卡尔积，每次运行独立初始化。`budget` 模式要求所有节点达到 FE 阈值；`natural` 模式允许算法按自身条件提前结束；隔离 Agent SDK 另支持 `consensus_or_budget`：算法在每个完整迭代轮次调用 `check_consensus`，可信测评端按全体候选解计算共识误差，连续达到组织者阈值和稳定窗口后向各 Agent 仅返回停止布尔值，否则运行至 FE 阈值。共识检查是可信控制面，不计入邻居通信成本；不调用该接口的旧算法仍兼容并运行至 FE 阈值。共识停止时，最终解必须与停止轮次报告的候选解一致。
 
 当前在线竞赛包固定一个问题和一个种子；如需修改在线问题或预算，组织者应修改对应的 `hosted_trusted_*.json` 并重新构建竞赛包。不得由提交算法覆盖测试计划。
 

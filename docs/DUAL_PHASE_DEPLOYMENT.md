@@ -94,3 +94,24 @@ orphan containers on the trusted host; no automatic broad cleanup is used.
 Keep plan/data and keys immutable during execution. Do not share checkpoint
 directories or raw receipts with participants. The implementation is
 single-host resource-limited scheduling, not a cluster scheduler.
+
+## Consensus-or-budget stop policy
+
+Both phases must use the same termination mode. For early consensus, the
+organizer plan selects consensus_or_budget, a finite FE overrun cap,
+consensus_tolerance and consensus_stable_window. The initial candidate is
+1e-3 for three consecutive completed optimizer rounds; calibrate it against
+the formal baselines before freezing the competition. The SDK Agent calls
+check_consensus(candidate, round_id) at an iteration boundary. The trusted
+Bridge computes the documented mean Euclidean disagreement over all Agent
+candidates and returns only a boolean stop signal. It does not expose the
+global center, other candidates or the error to participant code. This
+control-plane check is excluded from neighbor communication cost.
+
+All Agents meet at the same consensus-check round. A budget-final Agent
+releases incomplete rounds; remaining Agents continue until their own FE
+limits. If consensus is reached, each Agent must finish with exactly the
+candidate it reported in the stopping round. If no Agent invokes the check
+API, the run remains compatible and ends at the FE limit. The signed receipt
+records termination_reason, consensus_error, consensus_stable_checks and
+consensus_stop_round; scoring validates these fields independently.
