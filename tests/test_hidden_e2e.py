@@ -65,9 +65,12 @@ def main():
                     program.extractall(r/kind)
         work=r/'work';work.mkdir()
         import argparse
-        evaluator=bridge.Evaluation(argparse.Namespace(dataset_mode='hidden-private',
+        from pair_scheduler import ScheduledEvaluation
+        settings=argparse.Namespace(dataset_mode='hidden-private',
             private_data_dir=data,private_provider_dir=provider,plan=data/'test_plan.json',
-            work=work,key=key))
+            work=work,key=key)
+        evaluator=ScheduledEvaluation(bridge.Evaluation(settings),lambda:bridge.Evaluation(settings),
+                                     r/'pair-cache',2,16)
         jobs=bridge.JobManager(evaluator,r/'jobs')
         sock=r/'evaluate.sock'
         with bridge.ThreadingUnixStreamServer(str(sock),bridge.Handler) as server:
@@ -88,6 +91,14 @@ def main():
                 assert receipt['receipt']['submission_sha256']==digest(inner)
                 assert all(row['metrics']['fes_total']==16 for row in receipt['receipt']['runs'])
                 assert invoke_ingestion(r/'prediction-retry')==receipt
+                pair_files=list(evaluator.directory.glob('*.json'))
+                assert len(pair_files)==4
+                before_pairs={p:p.read_bytes() for p in pair_files}
+                # Remove only the completed-job cache, then recover every signed pair.
+                for cached in jobs.store_dir.glob('*.json'):
+                    if cached.name!='nonce-cache.json':cached.unlink()
+                assert invoke_ingestion(r/'prediction-resume')==receipt
+                assert all(p.read_bytes()==v for p,v in before_pairs.items())
                 subprocess.run([sys.executable,str(r/'scoring/scoring.py'),
                     '--input',str(r/'prediction'),'--output',str(r/'score'),
                     '--program',str(r/'scoring')],check=True,timeout=30)
@@ -101,7 +112,7 @@ def main():
                     '--socket',str(sock)],text=True,timeout=20)
                 assert 'ALREADY_COMPLETED True' in result and 'JOB_FOUND True' in result
             finally:
-                server.shutdown();thread.join(timeout=5)
+                server.shutdown();thread.join(timeout=5);evaluator.close()
         # The capped hidden round above must finish at exactly the FE threshold.
         # The existing fixed-iteration baseline ports require the soft-budget
         # compatibility plan at this deliberately tiny synthetic threshold.

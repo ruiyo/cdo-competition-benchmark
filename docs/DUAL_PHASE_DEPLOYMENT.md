@@ -57,3 +57,40 @@ The organizer must review the imported configuration, test the actual
 phase/leaderboard behavior and access controls, calibrate budgets and choose
 the final ranking before any public launch. A successful GitHub test is not
 a live Codabench deployment.
+
+## Formal-budget candidate and scheduled evaluation
+
+The optional public plan test_plans/codabench_validation_formal_candidate.json
+covers 28 functions, three seeds, 3,000,000 FEs/node, and a proposed
+3,000-FE allowance. Its per-run timeout is a provisional operator input, not
+a measured guarantee. Formal hidden plans remain private. Keep the pilot
+defaults for engineering checks.
+
+An operator can explicitly pass --validation-execution-seconds and
+--test-execution-seconds (7200 seconds by default; up to 14 days in the
+generator). Extended limits require a dedicated approved queue. The builder
+checks the conservative *serial* sum of per-pair deadlines plus startup,
+compilation, cleanup and adapter margin; it does not assume a parallel speedup.
+The actual Codabench installation, broker, container timeout and queue must
+support the chosen values. Generation alone is not production authorization.
+
+A Bridge can be started with --pair-workers 1..4 and --agent-slots N, in
+addition to --max-concurrent-jobs 1. The scheduler reserves max(8,nodes)
+Agent-equivalent slots per pair, accounting conservatively for the 1-GiB
+compiler versus 128-MiB Agent caps. Both Bridges need separate, explicitly
+allocated shares of host resources, plus CPU, broker and operating-system
+headroom. Slots bound scheduled container counts, not measured memory/CPU
+or host-wide capacity. Keep external Codabench dispatch at one distinct
+submission per Bridge; the Bridge rejects another distinct job while busy.
+
+Each successfully signed case/seed checkpoint binds to the immutable
+provider/data snapshot, evaluator commit, image IDs, policy, verification key
+and exact submitted bytes. A complete ordered receipt is issued only after
+all pairs validate; cancelled/failed jobs never yield a partial score.
+Use durable owner-only job directories and unchanged inputs/keys for retries.
+The scheduler labels containers, checks cleanup before storing a pair and
+refuses restart with surviving labeled containers. The operator must reconcile
+orphan containers on the trusted host; no automatic broad cleanup is used.
+Keep plan/data and keys immutable during execution. Do not share checkpoint
+directories or raw receipts with participants. The implementation is
+single-host resource-limited scheduling, not a cluster scheduler.

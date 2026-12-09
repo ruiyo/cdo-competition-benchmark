@@ -216,9 +216,6 @@ class ScheduledEvaluation:
             self.verify(envelope,policy,payload_sha)
             self.check_inputs()
             stop.check()
-            # Only completed and verified pairs may enter the private cache.
-            atomic_new(path,canonical(envelope)+b'\n')
-            return envelope
         finally:
             try:
                 if self.residual_fn('cdo.pair='+pair_tag):
@@ -230,6 +227,11 @@ class ScheduledEvaluation:
             finally:
                 self.available.put(worker)
                 self.slots.release(weight)
+        # Do not persist a pair until its container cleanup is confirmed.
+        self.check_inputs()
+        stop.check()
+        atomic_new(path,canonical(envelope)+b'\n')
+        return envelope
 
     def evaluate(self,data,cancel_event=None):
         self.check_inputs()
