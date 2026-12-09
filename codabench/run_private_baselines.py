@@ -23,7 +23,7 @@ sys.path.insert(0,str(ROOT/'tools'))
 sys.path.insert(0,str(ROOT/'codabench'))
 from bridge import Evaluation
 from build_bundle import make_inner_submission
-from multi_policy import validate_evaluation,make_policy,ordered_pairs,aggregate as aggregate_rows,ROW_FIELDS
+from multi_policy import validate_evaluation,make_policy,ordered_pairs,aggregate as aggregate_rows,ROW_FIELDS,CONSENSUS_ROW_FIELDS
 from contract import digest,canonical,read_json,MAX_RECEIPT,signature
 from rpc_competition import IMAGES
 from ranking_core import validate_study,build_reference,policy,rank as rank_studies,paired_diagnostics
@@ -132,7 +132,8 @@ def evaluate_pairs(evaluator,payload,manifest,public_key,checkpoint,binding,chec
         print('PRIVATE_BASELINE_PAIR_PASS index={}/{} cached={}'.format(index,len(pairs),str(cached).lower()),flush=True)
     if len(receipts)==1:
         return receipts[0]
-    rows=[{k:e['receipt'][k] for k in ROW_FIELDS} for e in receipts]
+    row_fields=ROW_FIELDS|(CONSENSUS_ROW_FIELDS if evaluator.policy['termination']=='consensus_or_budget' else set())
+    rows=[{k:e['receipt'][k] for k in row_fields} for e in receipts]
     first=receipts[0]['receipt']
     require(all(e['receipt']['source_review']==first['source_review'] for e in receipts),
             'Source review changed between pairs')

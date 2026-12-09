@@ -20,7 +20,7 @@ import threading
 import uuid
 
 from contract import MAX_RECEIPT,canonical,digest,read_json,require,signature
-from multi_policy import make_policy,ordered_pairs,aggregate,validate_evaluation,ROW_FIELDS
+from multi_policy import make_policy,ordered_pairs,aggregate,validate_evaluation,ROW_FIELDS,CONSENSUS_ROW_FIELDS
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -271,7 +271,8 @@ class ScheduledEvaluation:
         receipts=[done[p] for p in pairs]
         if len(receipts)==1:
             return receipts[0]
-        rows=[{k:e['receipt'][k] for k in ROW_FIELDS} for e in receipts]
+        row_fields=ROW_FIELDS|(CONSENSUS_ROW_FIELDS if self.policy['termination']=='consensus_or_budget' else set())
+        rows=[{k:e['receipt'][k] for k in row_fields} for e in receipts]
         first=receipts[0]['receipt']
         fields=('status','submission_sha256','algorithm_id','language','dataset','source_review')
         head={k:first[k] for k in fields}
