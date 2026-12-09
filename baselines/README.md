@@ -55,3 +55,28 @@ Local trusted engineering check:
     python3 tools/rpc_competition.py --submission baselines/ccsa_des_sdk --plan test_plans/rpc_ccsa_acceptance.json --output work/ccsa-check --backend process
 
 The archived reference is organizer-side only.
+
+## Exact-budget engineering variants (separate identities)
+
+Run tools/prepare.py and tools/prepare_baselines.py. The generated ordinary
+submissions work/submissions/ccsa_des_exact_sdk and
+work/submissions/masoie_exact_sdk have distinct algorithm IDs and use the same
+SDK, isolation, accounting and scoring as participants. They are intended for
+capped benchmark plans (max_fes_overrun_per_node=0).
+
+CCSA-DES retains each complete 172-FE round. In the final remainder it performs
+local ES steps, truncates the final offspring batch, renormalizes the weights
+when fewer than 17 elites exist, and does not start an unfunded two-FE gradient
+exchange. MASOIE retains full 300-individual initialization and complete
+internal/external rounds whenever possible. Its final remainder uses local
+LLSO steps, evaluates a deterministic prefix of the last trial population
+and retains the already evaluated remaining rows. For budgets smaller than
+300, it initializes and evaluates only the affordable initial individuals.
+Neither variant pads FE counts with duplicate dummy evaluations or accesses
+global information. These terminal policies are explicit engineering
+adaptations, not author-original algorithms; report their separate names.
+The original soft-budget variants remain available for reference replay.
+
+Formal budgets, consensus tolerance and aggregate ranking still require
+calibration. At very small budgets, the exact variants may run no
+communication rounds; such tests establish interface and accounting only.

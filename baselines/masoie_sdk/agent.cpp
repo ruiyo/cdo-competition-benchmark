@@ -17,6 +17,11 @@ using Eigen::VectorXd;
 
 namespace {
 constexpr int swarm_size=300;
+#ifdef CDO_EXACT_BUDGET
+constexpr bool exact_budget=true;
+#else
+constexpr bool exact_budget=false;
+#endif
 constexpr int initial_interval=4;
 constexpr int no_improve_tolerant=10;
 constexpr double termination_threshold=1e-5;
@@ -55,13 +60,52 @@ int main(){
         if(values.size()!=swarm_size)throw std::runtime_error("Wrong evaluation batch");
         for(int i=0;i<swarm_size;++i)fit(i)=values[i];
     };
+    auto remaining=[&](){return a.fes>=a.max_fes ? std::uint64_t(0) : a.max_fes-a.fes;};
+    auto finish_center=[&](const MatrixXd& population){
+        VectorXd center=population.colwise().mean();
+        a.finish(cdo::Vector(center.data(),center.data()+center.size()));
+    };
+    if(exact_budget && remaining()<swarm_size){
+        // A tiny budget cannot initialize a complete swarm. Evaluate only
+        // the available initial individuals and use their mean representative.
+        const int k=static_cast<int>(remaining());
+        if(k<=0)throw std::runtime_error("Missing initial evaluation budget");
+        MatrixXd initial=x.topRows(k);
+        a.evaluate_batch(pack(initial));
+        finish_center(initial);
+        return 0;
+    }
     evaluate_population();
+    if(exact_budget && a.budget_reached()){finish_center(x);return 0;}
     LLSO internal;
     internal.bestFit=fit.minCoeff();
     double best_inv_fit=std::numeric_limits<double>::max();
     int no_improve_count=0,round=0;
     while(true){
         MatrixXd swarm_v=external_v;
+        if(exact_budget && remaining()<static_cast<std::uint64_t>((interval+1)*swarm_size)){
+            // Terminal tail: retain full local LLSO generations while there
+            // is room, then evaluate a deterministic prefix of the next
+            // trial generation. Keep the other, already evaluated rows.
+            // Do not begin another external-learning exchange.
+            while(remaining()>=swarm_size){
+                internal.step(&x,&swarm_v,fit);
+                x=x.cwiseMin(ub).cwiseMax(lb);
+                evaluate_population();
+                internal.update_performance(fit);
+            }
+            if(remaining()>0){
+                MatrixXd trial=x,trial_v=swarm_v;
+                internal.step(&trial,&trial_v,fit);
+                trial=trial.cwiseMin(ub).cwiseMax(lb);
+                const int k=static_cast<int>(remaining());
+                MatrixXd evaluated=trial.topRows(k);
+                auto values=a.evaluate_batch(pack(evaluated));
+                if(values.size()!=static_cast<size_t>(k))throw std::runtime_error("Wrong tail evaluation batch");
+                x.topRows(k)=evaluated;
+            }
+            break;
+        }
         for(int i=0;i<interval;++i){
             internal.step(&x,&swarm_v,fit);
             x=x.cwiseMin(ub).cwiseMax(lb);

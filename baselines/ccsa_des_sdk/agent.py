@@ -17,7 +17,7 @@ R2=0.001
 BETA=0.97
 SIGMA_MIN=1e-12
 
-def run(a):
+def run(a, exact_budget=False):
     d=a.dimension
     rng=np.random.RandomState(a.seed & 0xffffffff)
     clip=lambda x: np.clip(x,a.lower_bound,a.upper_bound)
@@ -48,21 +48,45 @@ def run(a):
                 received[j]=np.asarray(m["vectors"],dtype=float)
         return received
 
+    def local_step(x,sigma,p,g_prev,count):
+        # Identical full-size update; only the final partial batch changes
+        # the number of offspring and renormalizes the available elite weights.
+        z=rng.normal(size=(count,d))
+        y=np.asarray(a.evaluate_batch(clip(x[None,:]+sigma*z)))
+        k=min(ELITES,count)
+        if k==ELITES:
+            wk,mue,ck=w,mu_eff,cs
+        else:
+            weights=np.log(k+0.5)-np.log(np.arange(1,k+1))
+            wk=weights/weights.sum()
+            mue=float(weights.sum()**2/np.sum(weights**2))
+            ck=(mue+2.0)/(d+mue+5.0)
+        z_sel=z[np.argsort(y)[:k]]
+        delta=sigma*np.sum(wk[:,None]*z_sel,axis=0)
+        x=clip(x+delta)
+        p=(1-ck)*p+math.sqrt(ck*(2-ck)*mue)*(delta/max(sigma,SIGMA_MIN))
+        local_signal=np.linalg.norm(p)/max(expected,1e-12)-1
+        neighbor_signal=np.linalg.norm(g_prev)-1
+        tau=1.0 if local_signal*neighbor_signal>0 else 0.0
+        sigma=float(np.clip(sigma*math.exp(tau*R1*local_signal),SIGMA_MIN,sigma_max))
+        return x,sigma,p
+
     while not a.budget_reached:
+        if exact_budget and a.max_fes-a.fes < INTERVAL*OFFSPRING+2:
+            # Complete only local ES updates in the terminal tail. Do not
+            # initiate a two-message consensus/gradient exchange without its
+            # two reserved FEs. All nodes have the same FE schedule.
+            p=np.zeros(d)
+            g_prev=g.copy()
+            while not a.budget_reached:
+                count=min(OFFSPRING,a.max_fes-a.fes)
+                x,sigma,p=local_step(x,sigma,p,g_prev,count)
+            break
         p=np.zeros(d)
         g_prev=g.copy()
         # Original local ES and inner cumulative-step adaptation (Eq. 9).
         for _ in range(INTERVAL):
-            z=rng.normal(size=(OFFSPRING,d))
-            y=np.asarray(a.evaluate_batch(clip(x[None,:]+sigma*z)))
-            z_sel=z[np.argsort(y)[:ELITES]]
-            delta=sigma*np.sum(w[:,None]*z_sel,axis=0)
-            x=clip(x+delta)
-            p=(1-cs)*p+math.sqrt(cs*(2-cs)*mu_eff)*(delta/max(sigma,SIGMA_MIN))
-            local_signal=np.linalg.norm(p)/max(expected,1e-12)-1
-            neighbor_signal=np.linalg.norm(g_prev)-1
-            tau=1.0 if local_signal*neighbor_signal>0 else 0.0
-            sigma=float(np.clip(sigma*math.exp(tau*R1*local_signal),SIGMA_MIN,sigma_max))
+            x,sigma,p=local_step(x,sigma,p,g_prev,OFFSPRING)
 
         # Eq. (7): the two pre-exchange vectors are available together.
         # Eq. (5) gradient depends on this exchange, so it needs a second send.
