@@ -7,7 +7,7 @@ hidden provider and test plan are never included in participant packages.
 from __future__ import annotations
 import math
 import re
-from contract import SCHEMA,METRICS,canonical,digest,require,signature,validate_receipt,validate_communication_audit,validate_source_review
+from contract import SCHEMA,METRICS,canonical,digest,require,signature,validate_receipt,validate_communication_audit,validate_source_review,consensus_satisfied
 
 MULTI_SCHEMA='cdo.codabench.receipt.v2'
 DATASET={'id':'cdo-2025','version':'35d670dcbdeaeacb41d1a8df3ad111d591eb294e+f11-fix'}
@@ -21,7 +21,8 @@ CONSENSUS_ROW_FIELDS={'termination_reason','consensus_error','consensus_stable_c
 def make_policy(plan,actual_nodes=None):
     allowed={frozenset(PLAN_FIELDS),
              frozenset(PLAN_FIELDS|{'max_fes_overrun_per_node'}),
-             frozenset(PLAN_FIELDS|CONSENSUS_FIELDS|{'max_fes_overrun_per_node'})}
+             frozenset(PLAN_FIELDS|CONSENSUS_FIELDS|{'max_fes_overrun_per_node'}),
+             frozenset(PLAN_FIELDS|CONSENSUS_FIELDS|{'max_fes_overrun_per_node','consensus_error_mode'})}
     require(isinstance(plan,dict) and frozenset(plan) in allowed and plan['schema']=='cdo.test-plan.v1',
             'Invalid test plan')
     dataset=plan['dataset']
@@ -43,6 +44,7 @@ def make_policy(plan,actual_nodes=None):
     require(type(plan['max_fes_per_node']) is int and 0<plan['max_fes_per_node']<=budget_limit and
             plan['termination'] in ('budget','natural','consensus_or_budget'),'Invalid FE budget or termination')
     if plan['termination']=='consensus_or_budget':
+        require(plan.get('consensus_error_mode','mean') in ('mean','sum'),'Invalid consensus error mode')
         require(CONSENSUS_FIELDS<=set(plan) and 'max_fes_overrun_per_node' in plan
                 and type(plan['consensus_tolerance']) in (int,float)
                 and math.isfinite(plan['consensus_tolerance'])
@@ -51,7 +53,7 @@ def make_policy(plan,actual_nodes=None):
                 and 1<=plan['consensus_stable_window']<=100,
                 'Invalid consensus stopping policy')
     else:
-        require(not (CONSENSUS_FIELDS & set(plan)),
+        require(not ((CONSENSUS_FIELDS|{'consensus_error_mode'}) & set(plan)),
                 'Consensus fields require consensus_or_budget mode')
     if 'max_fes_overrun_per_node' in plan:
         cap=plan['max_fes_overrun_per_node']
@@ -80,7 +82,7 @@ def make_policy(plan,actual_nodes=None):
 def validate_policy(policy):
     require(isinstance(policy,dict) and PLAN_FIELDS<=set(policy),'Invalid policy')
     plan={k:policy[k] for k in PLAN_FIELDS}
-    for field in ('max_fes_overrun_per_node',*CONSENSUS_FIELDS):
+    for field in ('max_fes_overrun_per_node','consensus_error_mode',*CONSENSUS_FIELDS):
         if field in policy: plan[field]=policy[field]
     if 'nodes_by_case' in policy:
         actual_nodes=policy['nodes_by_case']
@@ -146,7 +148,7 @@ def check_row(row,policy):
         require(stop_round is None or (type(stop_round) is int and stop_round>0),
                 'Invalid consensus stop round')
         if reason=='consensus':
-            require(error is not None and error<=policy['consensus_tolerance']
+            require(consensus_satisfied(error,n,policy)
                     and stable>=policy['consensus_stable_window'] and stop_round is not None
                     and stop_round>=policy['consensus_stable_window'],
                     'Consensus termination threshold not demonstrated')

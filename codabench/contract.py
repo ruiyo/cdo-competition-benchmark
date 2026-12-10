@@ -290,6 +290,15 @@ def validate_source_review(report):
     return report
 
 
+def consensus_satisfied(mean_error,n,policy):
+    """The signed error is a mean; formal plans use the strict 2025 sum gate."""
+    if mean_error is None:
+        return False
+    mode=policy.get('consensus_error_mode','mean')
+    require(mode in ('mean','sum'),'Invalid consensus error mode')
+    return (n*mean_error<policy['consensus_tolerance'] if mode=='sum'
+            else mean_error<=policy['consensus_tolerance'])
+
 def validate_receipt(envelope,policy,key):
     require(isinstance(envelope,dict) and set(envelope)=={'receipt','signature'},'Invalid signed envelope')
     r=envelope['receipt']
@@ -317,7 +326,7 @@ def validate_receipt(envelope,policy,key):
         require(stop_round is None or (type(stop_round) is int and stop_round>0),
                 'Invalid consensus stop round')
         if reason=='consensus':
-            require(error is not None and error<=policy['consensus_tolerance']
+            require(consensus_satisfied(error,policy['nodes'],policy)
                     and stable>=policy['consensus_stable_window'] and stop_round is not None
                     and stop_round>=policy['consensus_stable_window'],
                     'Consensus termination threshold not demonstrated')

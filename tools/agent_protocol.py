@@ -96,7 +96,7 @@ class LegacyLocalOracle:
         return values.tolist()
 
 class Session:
-    def __init__(self, oracle, seed, budget, termination, max_fes_overrun=None, consensus_tolerance=None, consensus_stable_window=None):
+    def __init__(self, oracle, seed, budget, termination, max_fes_overrun=None, consensus_tolerance=None, consensus_stable_window=None, consensus_error_mode='mean'):
         self.oracle = oracle
         self.n, self.d = oracle.n, oracle.d
         self.seed, self.budget, self.termination = seed, budget, termination
@@ -115,6 +115,8 @@ class Session:
                     'Consensus parameters require consensus_or_budget mode')
         self.fe_cap=None if max_fes_overrun is None else budget+max_fes_overrun
         self.consensus_tolerance=float(consensus_tolerance) if consensus_tolerance is not None else None
+        require(consensus_error_mode in ('mean','sum') and (termination=='consensus_or_budget' or consensus_error_mode=='mean'),'Invalid consensus error mode')
+        self.consensus_error_mode=consensus_error_mode
         self.consensus_stable_window=consensus_stable_window
         self.consensus_last_round=[0]*self.n
         self.consensus_rounds={}
@@ -257,6 +259,8 @@ class Session:
             self.hello[i]=True
             return self.metadata(i)
         require(self.hello[i] and self.final[i] is None, 'Agent is not active')
+        require(not self.consensus_stop or op in ('status','finish','consensus_check'),
+                'Optimization has stopped at consensus')
         if op=='status':
             return self.status(i)
         if op=='consensus_check':
@@ -283,8 +287,11 @@ class Session:
                 error=float(np.mean(np.linalg.norm(matrix-center,axis=1)))
                 self.consensus_last_error=error
                 self.consensus_checks+=1
-                self.consensus_stable_checks=(self.consensus_stable_checks+1
-                    if error<=self.consensus_tolerance else 0)
+                # Preserve the signed mean error metric. Formal v2025 rules
+                # use the strict node-sum gate, not the legacy mean gate.
+                meets=(self.n*error<self.consensus_tolerance if self.consensus_error_mode=='sum'
+                       else error<=self.consensus_tolerance)
+                self.consensus_stable_checks=(self.consensus_stable_checks+1 if meets else 0)
                 if self.consensus_stable_checks>=self.consensus_stable_window:
                     self.consensus_stop=True
                     self.consensus_stop_round=round_id

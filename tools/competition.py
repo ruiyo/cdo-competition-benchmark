@@ -77,6 +77,7 @@ def load_plan(path, dataset):
     require(p.get('termination') in ('natural','budget','consensus_or_budget'), 'Invalid termination policy')
     consensus_fields={'consensus_tolerance','consensus_stable_window'}
     if p['termination']=='consensus_or_budget':
+        require(p.get('consensus_error_mode','mean') in ('mean','sum'),'Invalid consensus error mode')
         require(consensus_fields<=set(p) and 'max_fes_overrun_per_node' in p
                 and type(p.get('consensus_tolerance')) in (int,float)
                 and np.isfinite(p['consensus_tolerance']) and 0<p['consensus_tolerance']<=1e6
@@ -84,7 +85,7 @@ def load_plan(path, dataset):
                 and 1<=p['consensus_stable_window']<=100,
                 'Consensus termination requires valid tolerance and stable window')
     else:
-        require(not (consensus_fields & set(p)),'Consensus parameters require consensus_or_budget mode')
+        require(not ((consensus_fields|{'consensus_error_mode'}) & set(p)),'Consensus parameters require consensus_or_budget mode')
     if 'max_fes_overrun_per_node' in p:
         cap=p['max_fes_overrun_per_node']
         require(p['termination'] in ('budget','consensus_or_budget') and type(cap) is int and
@@ -105,7 +106,9 @@ def evaluate(dataset, plan, case, seed, record, solutions):
         reason=record.get('termination_reason')
         if reason=='consensus':
             require(record.get('consensus_error') is not None and
-                    record['consensus_error']<=plan['consensus_tolerance'] and
+                    (info['nodes']*record['consensus_error']<plan['consensus_tolerance']
+                      if plan.get('consensus_error_mode','mean')=='sum'
+                      else record['consensus_error']<=plan['consensus_tolerance']) and
                     record.get('consensus_stable_checks',0)>=plan['consensus_stable_window'] and
                     type(record.get('consensus_stop_round')) is int and
                     record['consensus_stop_round']>=plan['consensus_stable_window'],

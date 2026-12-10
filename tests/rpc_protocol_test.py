@@ -136,6 +136,12 @@ async def consensus_termination():
     assert all(x=={'stop':True} for x in results)
     assert s.consensus_stop and s.consensus_stop_round==3
     assert s.consensus_stable_checks==3 and s.consensus_last_error==0.0
+    try:
+        await call(0,'evaluate',points=[[0.0,0.0]])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('Evaluation accepted after global stop')
     for i in range(s.n): await call(i,'finish',x=[0.0,0.0])
     assert s.termination_reason=='consensus'
 
@@ -186,7 +192,29 @@ async def consensus_termination():
     assert all(x=={'stop':False} for x in await asyncio.wait_for(asyncio.gather(*pending),1))
     for i in range(c.n-1): await ccall(i,'finish',x=[0.0,0.0])
     assert c.termination_reason=='budget'
-    print('CONSENSUS_TERMINATION_PASS stable_window=true budget_fallback=true barrier_release=true')
+    # The same mean error passes the old gate but must not pass the
+    # formal node-sum gate (four nodes at distance 0.0005 each).
+    u=Session(FakeOracle(),2026,100,'consensus_or_budget',100,1e-3,3,'sum')
+    async def ucall(i,op,**kw):
+        return await u.request(i,{'id':1,'op':op,**kw},128)
+    for i in range(u.n):
+        await ucall(i,'hello')
+        await ucall(i,'evaluate',points=[[0.0,0.0]])
+    for r in (1,2,3):
+        results=await asyncio.gather(*[
+            ucall(i,'consensus_check',x=[0.0005 if i%2==0 else -0.0005,0.0],round=r)
+            for i in range(u.n)])
+        assert not any(x['stop'] for x in results)
+    assert u.consensus_stable_checks==0
+    for r in (4,5,6):
+        results=await asyncio.gather(*[
+            ucall(i,'consensus_check',x=[0.0001 if i%2==0 else -0.0001,0.0],round=r)
+            for i in range(u.n)])
+        assert all(x['stop']==(r==6) for x in results)
+    assert u.consensus_stop_round==6
+    for i in range(u.n):
+        await ucall(i,'finish',x=[0.0001 if i%2==0 else -0.0001,0.0])
+    print('CONSENSUS_TERMINATION_PASS stable_window=true budget_fallback=true barrier_release=true strict_sum_gate=true post_stop_rejected=true')
 
 def native_check(dataset,file):
     cache={};error=0;count=0

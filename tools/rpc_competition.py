@@ -504,7 +504,7 @@ def test(args,dataset=None,cancel_event=None):
                     start=time.monotonic();cpu_start=time.process_time()
                     try:
                         oracle=validate_local_oracle(dataset.create_local_oracle(case),dataset.case_info(case))
-                        session=Session(oracle,seed,plan['max_fes_per_node'],plan['termination'],plan.get('max_fes_overrun_per_node'),plan.get('consensus_tolerance'),plan.get('consensus_stable_window'))
+                        session=Session(oracle,seed,plan['max_fes_per_node'],plan['termination'],plan.get('max_fes_overrun_per_node'),plan.get('consensus_tolerance'),plan.get('consensus_stable_window'),plan.get('consensus_error_mode','mean'))
                         asyncio.run(execute(session,stage,submission,artifact,args.backend,out/(stem+'.logs'),plan['timeout_seconds'],args.transport,args.channel,cancel_event,resource_labels))
                         record=make_record(dataset,case,seed,plan,session,time.monotonic()-start,out/(stem+'.csv'))
                         write_json(out/(stem+'.native.json'),record)

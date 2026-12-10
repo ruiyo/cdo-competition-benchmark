@@ -61,7 +61,7 @@ def main():
         hidden={'schema':'cdo.test-plan.v1','dataset':{'id':'cdo-hidden-dual-fixture',
                 'version':'synthetic-1'},'cases':['SYNTHETIC_PRIVATE_CASE_X','SYNTHETIC_PRIVATE_CASE_Y'],
                 'seeds':[987654321,987654322],'max_fes_per_node':40,'termination':'consensus_or_budget',
-                'consensus_tolerance':0.001,'consensus_stable_window':3,
+                'consensus_tolerance':0.001,'consensus_stable_window':3,'consensus_error_mode':'sum',
                 'timeout_seconds':90,'max_fes_overrun_per_node':0}
         hp=root/'hidden.json';np=root/'nodes.json'
         hp.write_bytes(canonical(hidden));hp.chmod(0o600)

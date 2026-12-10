@@ -186,10 +186,14 @@ an Agent receives only a boolean stop decision, never the center, other
 candidates, or global error. This control-plane check is not counted as
 neighbor communication cost.
 
-Consensus stopping requires the error to be at or below the organizer's
-tolerance for the configured number of consecutive complete rounds. The
-initial proposal is tolerance 1e-3 and a three-round stable window; these
-settings must be calibrated against the formal baselines. All Agents
+New dual-phase plans explicitly set consensus_error_mode to sum. A complete
+round is eligible only if N * disagreement < consensus_tolerance, matching
+the strict 2025 node-sum validity gate. Both phases use 1e-3 and a three-round
+stable window. The signed disagreement/consensus_error fields remain means;
+legacy plans without the mode retain their original mean <= tolerance
+semantics. The mode is part of the signed policy. After a stop decision,
+additional local evaluations and neighbor communication are rejected.
+No numerical minimum-FE floor is imposed by these plans. All Agents
 participate in the same round barrier. If any Agent reaches its FE limit and
 submits a budget final, incomplete consensus rounds are released as
 non-consensus and the remaining Agents continue to their FE limits. An Agent

@@ -167,7 +167,8 @@ def build_dual(output, validation_public_key, test_public_key, image,
                 'Validation and Test must use the same termination policy')
         if validation_policy['termination']=='consensus_or_budget':
             require(validation_policy['consensus_tolerance']==test_policy['consensus_tolerance'] and
-                    validation_policy['consensus_stable_window']==test_policy['consensus_stable_window'],
+                    validation_policy['consensus_stable_window']==test_policy['consensus_stable_window'] and
+                     validation_policy.get('consensus_error_mode','mean')==test_policy.get('consensus_error_mode','mean'),
                     'Validation and Test must use the same consensus threshold and stable window')
         require(wait_seconds(test_policy)+(600 if test_execution_seconds>MAX_PHASE_SECONDS else 0)<=test_execution_seconds,
                 'Test plan exceeds the phase allowance')
