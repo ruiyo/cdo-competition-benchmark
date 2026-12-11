@@ -7,7 +7,7 @@ This section supersedes the earlier V0.8.1 probe instructions for the current 28
 - Phase limit: 10,800 seconds (3 hours); internal evaluation budget: 10,740 seconds; result packaging reserve: 60 seconds.
 - FE: 3,000,000 per node with 3,000 soft overrun.
 - Consensus: sum mode, strict total disagreement < 1e-8, three consecutive complete checks.
-- Overall ranking: Codabench avg_rank over 28 per-function mean-Fitness columns.
+- Codabench live leaderboard: one shared mean_fitness column expanded under each of the 28 Task labels. Overall Average Rank is computed by the organizer from the root-submission Phase API JSON; do not use native avg_rank for the task-specific scores.
 - All children use the same default queue; do not configure a dedicated queue.
 - Validation uses public CDO-2025 F1-F28; Test uses frozen private 28-instance data.
 - Both competition pages and aggregate leaderboards are public-facing, but source files, task inputs, prediction outputs, detailed scoring and hidden Test data remain private.
@@ -315,3 +315,14 @@ out-of-repository directories; new archives are created atomically with mode
 0600. Do not upload the full hidden bundle as a public artifact: it includes
 private policy information for trusted ingestion/scoring. Use a persistent
 organizer key pair and distribute only the Starting Kit to participants.
+
+
+## Corrected 28-Task leaderboard and overall ranking
+
+Codabench expands every configured leaderboard column for every Task. The formal bundle therefore configures one shared Mean Fitness column (key mean_fitness, index 0, ascending, precision 8). The 28 Tasks F1-F28 each contribute one score, producing 28 visible per-function Fitness cells without the former n/a cross-product.
+
+The native avg_rank computation is deliberately not used: it aggregates same-index scores across Tasks, which would sum raw Fitness values from different functions. The organizer obtains the root-submission API response from:
+
+    /api/phases/PHASE_ID/get_leaderboard/?page_size=all
+
+The private organizer repository provides scripts/rank_codabench_leaderboard.py to join all 28 Task scores under each root submission, rank submissions independently within each function using fractional average ties, and average the 28 ranks. Incomplete submissions are excluded until all 28 Task scores are present. The generated overall-ranking CSV/JSON is reviewed and published separately; it is not automatically written back into the live Codabench leaderboard.

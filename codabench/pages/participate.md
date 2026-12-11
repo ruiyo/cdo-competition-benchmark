@@ -33,3 +33,8 @@ The hosted default Worker must permit the full 10,800 seconds. A lower server-si
 ## Distributed constraints
 
 Each Agent may evaluate only its own local objective and communicate only with immediate neighbors through the SDK. Do not inspect other agents' state, evaluator files, task inputs or hidden Test data. Use stderr or SDK logging; stdout is reserved for the protocol.
+
+
+## Function scores and overall ranking
+
+The live leaderboard shows one Mean Fitness value under each Task F1-F28. After all 28 Tasks finish, the organizer computes Overall Average Rank by ranking submissions separately within each function and averaging the 28 fractional ranks. An incomplete submission is not included in the overall ranking.

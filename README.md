@@ -16,13 +16,13 @@ The current CDO Validation and Test competition packages use the same 28-task ar
 - **Task time:** 10,800 seconds (3 hours) Phase limit; 10,740 seconds internal budget; 60 seconds packaging reserve.
 - **FE budget:** 3,000,000 per node, with a 3,000 FE soft overrun allowance.
 - **Consensus stop:** total-disagreement mode, strictly less than 1e-8, for 3 consecutive complete checks.
-- **Overall ranking:** Codabench avg_rank across the 28 per-function mean-Fitness columns; lower is better.
+- **Live Codabench table:** one shared mean_fitness column expanded into 28 Task-labelled F1-F28 cells. **Overall Average Rank:** organizer-side post-processing from the complete phase API JSON; native avg_rank is not used because it would sum raw Fitness across functions.
 - **Validation:** public CDO-2025 F1-F28. **Test:** frozen private 28-instance data; internal IDs, parameters and seeds are not published.
 - **Public page / protected data:** both competition pages and aggregate leaderboards are intended to be public; algorithm source, task inputs, prediction archives, detailed scores and hidden Test data remain private.
 
 The Codabench V2 bundle importer does not map the competition-level published field. After importing each competition, the organizer must enable **Edit → Details → Publish**. The default Worker server-side execution cap must also be at least 10,800 seconds; a lower cap cannot be overridden by the ZIP. A CI build is not proof of live three-hour default-queue capacity.
 
-The private release contains the actual import packages and MASOIE / CCSA-DES Starting Kit. This public repository does not contain the sealed Test provider or its hidden instances.
+The private release contains the actual import packages and MASOIE / CCSA-DES Starting Kit. This public repository does not contain the sealed Test provider or its hidden instances. The organizer-side ranker is maintained in the private repository at scripts/rank_codabench_leaderboard.py; it consumes the root-submission Phase API JSON and excludes incomplete 28-Task submissions.
 
 ## 目录
 
