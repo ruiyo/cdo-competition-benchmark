@@ -1,11 +1,35 @@
-# How to submit (private pilot)
+# How to submit
 
-Use Python 3.12/NumPy or C++17/Eigen through the CDO SDK. The submission directory contains submission.json and source files according to the technical guide. The SDK and all counters are managed by the organizer.
+## One upload
 
-The upload is a ZIP containing **only** a file named submission.zip. The inner ZIP contains submission.json at its root, with agent.py or C++ sources and permitted local files. Do not include a participant metadata.yaml command in the outer ZIP. The inner ZIP must contain no symlinks, special files, absolute paths, traversal paths, duplicate or case-colliding entries. Both compressed and expanded size are limited to 32 MiB, with at most 2048 entries.
+Upload one Python or C++ algorithm ZIP under My Submissions. The platform automatically creates 28 child Tasks, one per displayed function F1-F28. Each Task runs two fixed seeds sequentially. Do not upload one package per function and do not include selection.json.
 
-Use the included example ZIPs for the first test. Sign in to the approved private Codabench competition, register, wait for organizer approval, and upload the outer ZIP from My Submissions. The organizer manually approves execution in this pilot. The Results page is for diagnostic verification only; the pilot leaderboard is hidden.
+## Package
 
-The platform ingestion container forwards the inner ZIP to the organizer-authorized isolated evaluator. The evaluator owns the data, runs separate node containers and returns signed metrics. The scoring container validates that receipt. Failed isolation, invalid packages or timeouts yield no valid score. No fallback to unrestricted host execution is permitted.
+The ZIP root must contain submission.json and the algorithm source.
 
-The hosted-worker deployment is pending approval; importing a bundle alone does not enable isolated evaluation. This kit does not contain private test data or the evaluator signing key.
+Python:
+- submission.json
+- agent.py
+- optional local modules
+
+C++:
+- submission.json
+- agent.cpp
+- optional local headers / source files
+
+Use the documented cdo.submission.v1 manifest and cdo.agent.jsonl.v1 API.
+
+## Runtime and budgets
+
+- Maximum Task time: 10,800 seconds (3 hours).
+- Internal Task budget: 10,740 seconds, including compilation.
+- Packaging reserve: 60 seconds.
+- 3,000,000 FEs per node, with 3,000 soft overrun.
+- Consensus: total disagreement strictly below 1e-8 for 3 consecutive complete checks.
+
+The hosted default Worker must permit the full 10,800 seconds. A lower server-side cap overrides the Phase setting.
+
+## Distributed constraints
+
+Each Agent may evaluate only its own local objective and communicate only with immediate neighbors through the SDK. Do not inspect other agents' state, evaluator files, task inputs or hidden Test data. Use stderr or SDK logging; stdout is reserved for the protocol.

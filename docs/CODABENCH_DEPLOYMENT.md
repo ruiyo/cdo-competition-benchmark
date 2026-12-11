@@ -1,3 +1,21 @@
+# Current 2026-12-11 hosted competition configuration
+
+This section supersedes the earlier V0.8.1 probe instructions for the current 28-function Validation and Test release. The old probe remains useful as a historical Worker diagnostic, not as the formal competition bundle.
+
+- One algorithm ZIP upload creates 28 child Tasks, one per function F1-F28.
+- Each Task runs two fixed seeds sequentially; the per-function score is their mean Fitness.
+- Phase limit: 10,800 seconds (3 hours); internal evaluation budget: 10,740 seconds; result packaging reserve: 60 seconds.
+- FE: 3,000,000 per node with 3,000 soft overrun.
+- Consensus: sum mode, strict total disagreement < 1e-8, three consecutive complete checks.
+- Overall ranking: Codabench avg_rank over 28 per-function mean-Fitness columns.
+- All children use the same default queue; do not configure a dedicated queue.
+- Validation uses public CDO-2025 F1-F28; Test uses frozen private 28-instance data.
+- Both competition pages and aggregate leaderboards are public-facing, but source files, task inputs, prediction outputs, detailed scoring and hidden Test data remain private.
+
+**Publication caveat:** Codabench's V2 bundle importer does not map the competition-level published field. After importing each bundle, the organizer must enable Publish in Edit → Details. The bundle enables registration auto-approval and a visible aggregate leaderboard, but cannot complete this final publication toggle itself.
+
+**Execution-cap caveat:** the default Worker server-side MAX_EXECUTION_TIME_LIMIT must be at least 10,800 seconds. The Phase YAML cannot override a lower server cap. Confirm the actual value with the platform administrator and verify it with a live default-queue acceptance submission. Do not assume the 3-hour limit is effective solely because it appears in competition.yaml.
+
 # V0.8.1 Codabench 部署手册 / Deployment runbook
 
 Status: deployment preflight. A private engineering probe is not the

@@ -6,6 +6,24 @@
 
 **在线评测使用 [Codabench](https://www.codabench.org/)。旧版 `CDO_Trusted_*` 包含公开开发集配置及矩阵，只适用于组织者可信代码自测，不得用于隐藏数据或陌生参赛者。新的安全试点包不携带 Benchmark 数据，参赛算法由管理员授权的 Bridge 在独立 Docker Agent 容器中运行；部署仍需 Codabench Worker 管理员批准，尚未取得公开竞赛安全认证。**
 
+
+## Current hosted competition configuration (2026-12-11)
+
+The current CDO Validation and Test competition packages use the same 28-task architecture. The private organizer repository builds the actual Codabench import ZIPs; this public repository remains the source of the Agent SDK, benchmark evaluator, baseline adapters and public 2025 dataset.
+
+- **One upload per algorithm:** one Python/C++ ZIP creates 28 child Tasks, one per displayed function F1-F28.
+- **Two fixed seeds per function:** each Task runs both seeds sequentially and returns that function's mean Fitness.
+- **Task time:** 10,800 seconds (3 hours) Phase limit; 10,740 seconds internal budget; 60 seconds packaging reserve.
+- **FE budget:** 3,000,000 per node, with a 3,000 FE soft overrun allowance.
+- **Consensus stop:** total-disagreement mode, strictly less than 1e-8, for 3 consecutive complete checks.
+- **Overall ranking:** Codabench avg_rank across the 28 per-function mean-Fitness columns; lower is better.
+- **Validation:** public CDO-2025 F1-F28. **Test:** frozen private 28-instance data; internal IDs, parameters and seeds are not published.
+- **Public page / protected data:** both competition pages and aggregate leaderboards are intended to be public; algorithm source, task inputs, prediction archives, detailed scores and hidden Test data remain private.
+
+The Codabench V2 bundle importer does not map the competition-level published field. After importing each competition, the organizer must enable **Edit → Details → Publish**. The default Worker server-side execution cap must also be at least 10,800 seconds; a lower cap cannot be overridden by the ZIP. A CI build is not proof of live three-hour default-queue capacity.
+
+The private release contains the actual import packages and MASOIE / CCSA-DES Starting Kit. This public repository does not contain the sealed Test provider or its hidden instances.
+
 ## 目录
 
 - [1. 快速开始：在线运行算法](#1-快速开始在线运行算法)

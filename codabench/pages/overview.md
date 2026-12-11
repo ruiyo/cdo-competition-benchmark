@@ -1,9 +1,26 @@
 # Distributed Consensus Black-Box Optimization
 
-**Private engineering pilot — V0.7.** Not an official competition launch.
+**28-function competition · one upload · Python / C++**
 
-A network of agents uses local black-box evaluations and neighbor messages to optimize a common decision. Submit an algorithm, not a solution vector. Both Python and C++ use the same SDK, oracle, communication accounting and independent scorer.
+The CDO competition evaluates distributed black-box optimization algorithms using local objective evaluations and neighbor-only communication.
 
-This pilot uses F1, 20 nodes, 100 dimensions, seed 2026, and a soft 38-FE threshold per node. Its hidden diagnostics display fitness, disagreement, mean communication cost and total FEs. The pilot does not define final ranking, formal budgets, or hidden instances.
+## At a glance
 
-The organizer must configure an approved evaluation bridge and runtime before accepting any submissions. The standard hosted queue is not yet verified. No participant code is executed in the platform ingestion/scoring containers.
+| Setting | Validation | Test |
+|---|---|---|
+| Dataset | Public CDO-2025 F1-F28 | Sealed private 28-instance suite |
+| Tasks per submission | 28 | 28 |
+| Seeds per function | 2 | 2 |
+| Task time limit | 3 hours | 3 hours |
+| FE budget | 3,000,000 per node | 3,000,000 per node |
+| Consensus threshold | Total disagreement < 1e-8 | Total disagreement < 1e-8 |
+| Stable checks | 3 consecutive rounds | 3 consecutive rounds |
+| Overall ranking | Average rank across 28 functions | Average rank across 28 functions |
+
+## How it works
+
+Upload one algorithm ZIP. Codabench creates 28 child Tasks, one per function. Each Task runs two fixed seeds and returns their mean Fitness. The 28 per-function results are combined into one Overall Average Rank for the root submission.
+
+Lower Overall Average Rank is better. Raw Fitness values are not compared across different functions.
+
+Validation exposes the public benchmark. Test keeps hidden instance identifiers, parameters, topologies, seeds and detailed outputs private. Public competition listing does not make the hidden dataset public.
